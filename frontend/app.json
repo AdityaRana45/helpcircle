@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "HelpCircle",
+    "slug": "helpcircle",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.helpcircle.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "HelpCircle uses your location to show nearby tasks and distance."
+      }
+    },
+    "android": {
+      "package": "com.helpcircle.app",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#E8F2EE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "HelpCircle uses your location to show nearby tasks and distance."
+        }
+      ]
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}
