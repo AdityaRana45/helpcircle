@@ -24,7 +24,6 @@ Seeded demo accounts (password: `password123`):
 - `priya@helpcircle.local` (`+919811122233`)
 
 Admin Panel (`http://127.0.0.1:8000/admin`):
-- `adityaranacode@gmail.com` / `admin123`
 
 ## 2. Run the React Native (Expo) Frontend
 
