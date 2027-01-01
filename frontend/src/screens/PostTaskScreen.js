@@ -144,15 +144,12 @@ export default function PostTaskScreen({ user, onPosted }) {
   async function handleSubmit() {
     setError('');
     const numBudget = Number(budget);
-    if (
-      !title.trim() ||
-      !description.trim() ||
-      !locationName.trim() ||
-      !address.trim() ||
-      !numBudget ||
-      numBudget <= 0
-    ) {
-      setError('Please fill task name, amount, area, full address, and details.');
+    if (!title.trim() || !description.trim() || !locationName.trim() || !address.trim()) {
+      setError('Please fill task name, area, full address, and details.');
+      return;
+    }
+    if (!Number.isFinite(numBudget) || numBudget < 100 || numBudget > 10000) {
+      setError(`Amount must be between ${CURRENCY_SYMBOL}100 and ${CURRENCY_SYMBOL}10,000.`);
       return;
     }
 
@@ -275,11 +272,12 @@ export default function PostTaskScreen({ user, onPosted }) {
         </ScrollView>
 
         <ClayInput
-          label={`Amount you will pay (${CURRENCY_SYMBOL})`}
-          placeholder="e.g., 200"
-          keyboardType="numeric"
+          label={`Amount you will pay (${CURRENCY_SYMBOL}100 – ${CURRENCY_SYMBOL}10,000)`}
+          placeholder="e.g., 250"
+          keyboardType="number-pad"
+          maxLength={5}
           value={budget}
-          onChangeText={setBudget}
+          onChangeText={(v) => setBudget(v.replace(/[^0-9]/g, '').slice(0, 5))}
         />
 
         <ClayButton

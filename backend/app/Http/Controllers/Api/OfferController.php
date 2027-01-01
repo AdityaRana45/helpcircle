@@ -50,8 +50,11 @@ class OfferController extends Controller
         }
 
         $validated = $request->validate([
-            'amount' => ['required', 'numeric', 'min:1', 'max:1000000'],
+            'amount' => ['required', 'numeric', 'min:100', 'max:10000'],
             'message' => ['required', 'string', 'max:1000'],
+        ], [
+            'amount.min' => 'Amount must be at least ₹100.',
+            'amount.max' => 'Amount cannot exceed ₹10,000.',
         ]);
 
         $existing = Offer::where('task_id', $task->id)

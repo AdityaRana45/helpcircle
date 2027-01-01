@@ -108,7 +108,7 @@ class TaskController extends Controller
             'title' => ['required', 'string', 'max:140'],
             'description' => ['required', 'string', 'max:2000'],
             'category' => ['required', 'string', Rule::in(Task::CATEGORIES)],
-            'budget' => ['required', 'numeric', 'min:1', 'max:1000000'],
+            'budget' => ['required', 'numeric', 'min:100', 'max:10000'],
             'location_name' => ['required', 'string', 'max:160'],
             'address' => ['required', 'string', 'max:255'],
             'landmark' => ['nullable', 'string', 'max:160'],
@@ -117,6 +117,9 @@ class TaskController extends Controller
             'scheduled_for' => ['nullable', 'date'],
             'payment_note' => ['nullable', 'string', 'max:120'],
             'map_url' => ['nullable', 'url', 'max:500'],
+        ], [
+            'budget.min' => 'Amount must be at least ₹100.',
+            'budget.max' => 'Amount cannot exceed ₹10,000.',
         ]);
 
         $user = $request->user();

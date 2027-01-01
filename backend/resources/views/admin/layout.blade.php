@@ -411,6 +411,10 @@
                 <span>Reports</span>
                 <span class="nav-count" data-nav-count="reports">{{ $navCounts['reports'] ?? 0 }}</span>
             </a>
+            <a href="{{ route('admin.support') }}" class="nav-item {{ request()->routeIs('admin.support*') ? 'active' : '' }}">
+                <span>Support</span>
+                <span class="nav-count" data-nav-count="support">{{ $navCounts['support'] ?? 0 }}</span>
+            </a>
             <a href="{{ route('admin.profile') }}" class="nav-item {{ request()->routeIs('admin.profile') ? 'active' : '' }}">
                 <span>Admin Profile</span>
             </a>
@@ -562,24 +566,27 @@
                     });
             });
 
-            // AJAX Mark Report Reviewed
-            $(document).on('click', '[data-ajax-review-report]', function (e) {
+            // AJAX Mark Report Reviewed / Support Resolved
+            $(document).on('click', '[data-ajax-review-report], [data-ajax-resolve-support]', function (e) {
                 e.preventDefault();
                 const $btn = $(this);
                 const url = $btn.data('url');
+                const isSupport = $btn.is('[data-ajax-resolve-support]');
                 const $tr = $btn.closest('tr');
                 $btn.prop('disabled', true);
 
                 $.post(url)
                     .done(function (res) {
-                        $tr.find('[data-report-status]').html('<span class="status-pill s-open">reviewed</span>');
+                        const targetCell = isSupport ? '[data-support-status]' : '[data-report-status]';
+                        const badgeText = isSupport ? 'resolved' : 'reviewed';
+                        $tr.find(targetCell).html('<span class="status-pill s-open">' + badgeText + '</span>');
                         $btn.fadeOut(150, function () { $btn.remove(); });
                         window.hcUpdateNavCounts(res.navCounts);
-                        window.hcToast(res.message || 'Report marked as reviewed.');
+                        window.hcToast(res.message || 'Status updated.');
                     })
                     .fail(function (xhr) {
                         $btn.prop('disabled', false);
-                        window.hcToast(window.hcErrorMessage(xhr, 'Could not update report.'), true);
+                        window.hcToast(window.hcErrorMessage(xhr, 'Could not update status.'), true);
                     });
             });
         });

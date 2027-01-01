@@ -304,10 +304,11 @@ export default function TaskDetailScreen({ taskId, onBack, onOpenChat }) {
           <ClayCard style={styles.cardGap}>
             <Text style={styles.sectionTitle}>Ask to Help</Text>
             <ClayInput
-              label={`Amount (${CURRENCY_SYMBOL})`}
-              keyboardType="numeric"
+              label={`Amount (${CURRENCY_SYMBOL}100 – ${CURRENCY_SYMBOL}10,000)`}
+              keyboardType="number-pad"
+              maxLength={5}
               value={offerAmount}
-              onChangeText={setOfferAmount}
+              onChangeText={(v) => setOfferAmount(v.replace(/[^0-9]/g, '').slice(0, 5))}
             />
             <ClayInput
               label="Short Note to Task Owner"
@@ -321,8 +322,12 @@ export default function TaskDetailScreen({ taskId, onBack, onOpenChat }) {
               loading={busy}
               onPress={() => {
                 const amt = Number(offerAmount);
-                if (!amt || amt <= 0 || !offerMessage.trim()) {
-                  setError('Enter a valid amount and message.');
+                if (!Number.isFinite(amt) || amt < 100 || amt > 10000) {
+                  setError(`Amount must be between ${CURRENCY_SYMBOL}100 and ${CURRENCY_SYMBOL}10,000.`);
+                  return;
+                }
+                if (!offerMessage.trim()) {
+                  setError('Please enter a short note for the task owner.');
                   return;
                 }
                 runAction(

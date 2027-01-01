@@ -39,6 +39,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/reports', [AdminPanelController::class, 'reports'])->name('reports');
         Route::post('/reports/{report}/review', [AdminPanelController::class, 'reviewReport'])->name('reports.review');
 
+        Route::get('/support', [AdminPanelController::class, 'support'])->name('support');
+        Route::post('/support/{supportMessage}/resolve', [AdminPanelController::class, 'resolveSupport'])->name('support.resolve');
+        Route::delete('/support/{supportMessage}', [AdminPanelController::class, 'destroySupport'])->name('support.destroy');
+
         Route::get('/profile', [AdminPanelController::class, 'profile'])->name('profile');
         Route::post('/profile/send-otp', [AdminPanelController::class, 'sendProfileOtp'])->name('profile.send-otp');
         Route::put('/profile', [AdminPanelController::class, 'updateProfile'])->name('profile.update');

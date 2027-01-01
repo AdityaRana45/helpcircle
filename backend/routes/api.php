@@ -6,11 +6,13 @@ use App\Http\Controllers\Api\OfferController;
 use App\Http\Controllers\Api\PasswordResetController;
 use App\Http\Controllers\Api\RatingController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\SupportController;
 use App\Http\Controllers\Api\TaskController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', fn () => response()->json(['status' => 'ok', 'app' => 'HelpCircle']));
 Route::get('/categories', [TaskController::class, 'categories']);
+Route::post('/support', [SupportController::class, 'store'])->middleware('throttle:10,1');
 
 Route::prefix('auth')->group(function () {
     Route::post('/register', [AuthController::class, 'register']);

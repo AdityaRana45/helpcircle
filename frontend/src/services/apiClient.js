@@ -182,6 +182,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  submitSupport: (payload) =>
+    request('/support', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getCachedMyOffers: () => getCachedPath('/my-offers'),
   myOffers: () => request('/my-offers'),

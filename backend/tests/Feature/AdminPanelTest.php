@@ -254,5 +254,29 @@ class AdminPanelTest extends TestCase
             ->assertOk()
             ->assertJsonPath('ok', true)
             ->assertJsonPath('is_blocked', true);
+
+        // Contact Us / Support query from mobile API -> appears in Admin Panel & resolves/deletes via AJAX
+        $supportRes = $this->postJson('/api/support', [
+            'email' => 'neighbor@example.com',
+            'phone' => '9800000099',
+            'message' => 'Need help updating my neighborhood address.',
+        ])->assertCreated()->assertJsonPath('support_message.status', 'open');
+
+        $supportId = $supportRes->json('support_message.id');
+
+        $this->get('/admin/support')
+            ->assertOk()
+            ->assertSee('Need help updating my neighborhood address.');
+
+        $this->postJson("/admin/support/{$supportId}/resolve")
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('navCounts.support', 0);
+
+        $this->deleteJson("/admin/support/{$supportId}")
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $this->assertDatabaseMissing('support_messages', ['id' => $supportId]);
     }
 }

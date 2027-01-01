@@ -347,6 +347,70 @@ class HelpCircleFlowTest extends TestCase
         $this->assertDatabaseMissing('users', ['id' => $userId]);
     }
 
+    public function test_task_and_offer_amounts_must_be_between_100_and_10000(): void
+    {
+        $ownerRes = $this->postJson('/api/auth/register', [
+            'name' => 'Owner User',
+            'email' => 'owner_amt@example.com',
+            'phone' => '9876543212',
+            'password' => 'secret123',
+            'neighborhood' => 'Indiranagar',
+            'city' => 'Bengaluru',
+            'pincode' => '560038',
+            'accepted_terms' => true,
+        ])->assertCreated();
+        $ownerToken = $ownerRes->json('token');
+
+        $helperRes = $this->postJson('/api/auth/register', [
+            'name' => 'Helper User',
+            'email' => 'helper_amt@example.com',
+            'phone' => '9876543213',
+            'password' => 'secret123',
+            'neighborhood' => 'Indiranagar',
+            'city' => 'Bengaluru',
+            'pincode' => '560038',
+            'accepted_terms' => true,
+        ])->assertCreated();
+        $helperToken = $helperRes->json('token');
+
+        // Reject < 100 and > 10000 on task creation
+        foreach ([99, 10001] as $badAmount) {
+            $this->asUserToken($ownerToken)->postJson('/api/tasks', [
+                'title' => 'Amount Check',
+                'description' => 'Check bounds',
+                'category' => 'Delivery',
+                'budget' => $badAmount,
+                'location_name' => 'Indiranagar',
+                'address' => '12th Main',
+            ])->assertStatus(422)->assertJsonValidationErrors(['budget']);
+        }
+
+        // Accept 100 boundary
+        $taskRes = $this->asUserToken($ownerToken)->postJson('/api/tasks', [
+            'title' => 'Amount Check Min',
+            'description' => 'Valid min amount',
+            'category' => 'Delivery',
+            'budget' => 100,
+            'location_name' => 'Indiranagar',
+            'address' => '12th Main',
+        ])->assertCreated();
+        $taskId = $taskRes->json('task.id');
+
+        // Reject < 100 and > 10000 on offer submission
+        foreach ([99, 10001] as $badOffer) {
+            $this->asUserToken($helperToken)->postJson("/api/tasks/{$taskId}/offers", [
+                'amount' => $badOffer,
+                'message' => 'Test message',
+            ])->assertStatus(422)->assertJsonValidationErrors(['amount']);
+        }
+
+        // Accept 10000 max boundary
+        $this->asUserToken($helperToken)->postJson("/api/tasks/{$taskId}/offers", [
+            'amount' => 10000,
+            'message' => 'Valid max offer',
+        ])->assertCreated()->assertJsonPath('offer.amount', 10000);
+    }
+
     private function asUserToken(string $token): self
     {
         app('auth')->forgetGuards();

@@ -48,6 +48,11 @@
             <div class="stat-value {{ $stats['pending_reports'] > 0 ? 'stat-danger' : '' }}" data-stat="pending_reports">{{ $stats['pending_reports'] }}</div>
             <div class="stat-sub"><span data-stat="total_reports">{{ $stats['total_reports'] }}</span> total reports</div>
         </div>
+        <div class="stat-card">
+            <div class="stat-label">Support Queries</div>
+            <div class="stat-value {{ $stats['open_support'] > 0 ? 'stat-accent' : '' }}" data-stat="open_support">{{ $stats['open_support'] }}</div>
+            <div class="stat-sub"><span data-stat="total_support">{{ $stats['total_support'] }}</span> total • <a href="{{ route('admin.support') }}" style="color:#0B7A5F;">View ↗</a></div>
+        </div>
     </div>
 
     <div class="clay-card">

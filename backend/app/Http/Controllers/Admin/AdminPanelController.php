@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Offer;
 use App\Models\Rating;
 use App\Models\Report;
+use App\Models\SupportMessage;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\HelpCircleFormatter;
@@ -29,6 +30,7 @@ class AdminPanelController extends Controller
             'offers' => Offer::where('status', Offer::STATUS_PENDING)->count(),
             'ratings' => Rating::count(),
             'reports' => Report::where('status', Report::STATUS_PENDING)->count(),
+            'support' => SupportMessage::where('status', SupportMessage::STATUS_OPEN)->count(),
         ];
     }
 
@@ -50,6 +52,8 @@ class AdminPanelController extends Controller
             'avg_rating' => $avgRating ? round((float) $avgRating, 1) : 0.0,
             'pending_reports' => Report::where('status', Report::STATUS_PENDING)->count(),
             'total_reports' => Report::count(),
+            'open_support' => SupportMessage::where('status', SupportMessage::STATUS_OPEN)->count(),
+            'total_support' => SupportMessage::count(),
         ];
     }
 
@@ -326,7 +330,7 @@ class AdminPanelController extends Controller
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:140'],
             'category' => ['required', 'string', Rule::in(Task::CATEGORIES)],
-            'budget' => ['required', 'numeric', 'min:1'],
+            'budget' => ['required', 'numeric', 'min:100', 'max:10000'],
             'location_name' => ['required', 'string', 'max:160'],
             'address' => ['nullable', 'string', 'max:255'],
             'landmark' => ['nullable', 'string', 'max:160'],
@@ -339,6 +343,9 @@ class AdminPanelController extends Controller
                 Task::STATUS_CLOSED,
                 Task::STATUS_CANCELLED,
             ])],
+        ], [
+            'budget.min' => 'Amount must be at least ₹100.',
+            'budget.max' => 'Amount cannot exceed ₹10,000.',
         ]);
 
         $validated['map_url'] = ! empty($validated['map_url'])
@@ -485,6 +492,53 @@ class AdminPanelController extends Controller
         return back()->with('status', $msg);
     }
 
+    public function support(): View
+    {
+        $supportMessages = SupportMessage::query()
+            ->with('user')
+            ->latest()
+            ->limit(500)
+            ->get();
+
+        return view('admin.support', [
+            'navCounts' => $this->navCounts(),
+            'supportMessages' => $supportMessages,
+        ]);
+    }
+
+    public function resolveSupport(Request $request, SupportMessage $supportMessage): RedirectResponse|JsonResponse
+    {
+        $supportMessage->update(['status' => SupportMessage::STATUS_RESOLVED]);
+        $msg = "Support query #{$supportMessage->id} marked as resolved.";
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'navCounts' => $this->navCounts(),
+            ]);
+        }
+
+        return back()->with('status', $msg);
+    }
+
+    public function destroySupport(Request $request, SupportMessage $supportMessage): RedirectResponse|JsonResponse
+    {
+        $id = $supportMessage->id;
+        $supportMessage->delete();
+        $msg = "Support query #{$id} deleted.";
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'navCounts' => $this->navCounts(),
+            ]);
+        }
+
+        return back()->with('status', $msg);
+    }
+
     public function profile(Request $request): View
     {
         return view('admin.profile', [
@@ -521,10 +575,11 @@ class AdminPanelController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')->ignore($admin->id)],
-            'phone' => ['nullable', 'string', 'max:30', Rule::unique('users', 'phone')->ignore($admin->id)],
+            'phone' => ['nullable', 'digits:10', Rule::unique('users', 'phone')->ignore($admin->id)],
             'password' => ['nullable', 'string', 'min:6', 'confirmed'],
             'otp' => ['nullable', 'digits:6'],
         ], [
+            'phone.digits' => 'Phone number must be exactly 10 digits (without +91).',
             'otp.digits' => 'OTP must be a 6-digit code sent to your admin email.',
         ]);
 

@@ -38,8 +38,8 @@
             </div>
 
             <div>
-                <label style="display:block; font-size:13px; font-weight:700; margin-bottom:6px;">Amount (₹)</label>
-                <input type="number" name="budget" value="{{ old('budget', $task->budget) }}" class="input" style="width:100%;" required>
+                <label style="display:block; font-size:13px; font-weight:700; margin-bottom:6px;">Amount (₹100 – ₹10,000)</label>
+                <input type="number" name="budget" min="100" max="10000" step="1" value="{{ old('budget', $task->budget) }}" class="input" style="width:100%;" required>
             </div>
 
             <div>
