@@ -296,21 +296,21 @@ export default function ProfileScreen({ user, onUpdated, onLogout, onAccountDele
           style={styles.modalBackdrop}
         >
           <View style={[styles.modalSheet, clayShadow(12)]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Contact Us / Support</Text>
+              <Pressable
+                onPress={() => setShowSupport(false)}
+                style={styles.modalCloseBtn}
+              >
+                <Ionicons name="close" size={20} color={CLAY.text} />
+              </Pressable>
+            </View>
             <ScrollView
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Contact Us / Support</Text>
-                <Pressable
-                  onPress={() => setShowSupport(false)}
-                  style={styles.modalCloseBtn}
-                >
-                  <Ionicons name="close" size={20} color={CLAY.text} />
-                </Pressable>
-              </View>
               <Text style={styles.modalSub}>
-                Have a query or complaint? Send it directly to the HelpCircle admin team (adityaranacode@gmail.com).
+                Have a query or complaint? Send it directly to our support team.
               </Text>
 
               {supportDone ? (
