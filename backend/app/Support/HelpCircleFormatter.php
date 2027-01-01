@@ -126,6 +126,8 @@ class HelpCircleFormatter
             'status' => $task->status,
             'payment_note' => $task->payment_note,
             'offers_count' => $task->offers_count ?? $task->offers->count(),
+            'pending_offers_count' => $task->pending_offers_count
+                ?? $task->offers->where('status', Offer::STATUS_PENDING)->count(),
             'completed_at' => $task->completed_at?->toIso8601String(),
             'closed_at' => $task->closed_at?->toIso8601String(),
             'created_at' => $task->created_at?->toIso8601String(),

@@ -7,6 +7,7 @@ import {
   Animated,
   AppState,
   Image,
+  Modal,
   Platform,
   Pressable,
   StatusBar as RNStatusBar,
@@ -18,7 +19,8 @@ import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import { MintBackdropDecor } from './src/components/ClayUI';
+import { ClayButton, ClayCard, MintBackdropDecor } from './src/components/ClayUI';
+import TaskCheckInModal from './src/components/TaskCheckInModal';
 import ActivityScreen from './src/screens/ActivityScreen';
 import AuthScreen from './src/screens/AuthScreen';
 import ChatScreen from './src/screens/ChatScreen';
@@ -30,9 +32,11 @@ import TaskDetailScreen from './src/screens/TaskDetailScreen';
 import WelcomeScreen from './src/screens/WelcomeScreen';
 import { api, setApiToken, setBlockedHandler } from './src/services/apiClient';
 import { CLAY, clayShadow } from './src/theme/clay';
+import { initNotifications, triggerLocalAlert } from './src/utils/notifications';
 
 const TOKEN_KEY = 'helpcircle_token';
 const USER_KEY = 'helpcircle_user';
+const SNOOZE_KEY = 'helpcircle_due_snooze';
 
 const CUSTOMER_TABS = [
   {
@@ -130,13 +134,145 @@ function HelpCircleApp() {
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [chatTask, setChatTask] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [inboxConversations, setInboxConversations] = useState(null);
   const [msgBanner, setMsgBanner] = useState(null);
+  const [dueTask, setDueTask] = useState(null);
+  const [pendingMode, setPendingMode] = useState(null);
   const lastNotifiedMsgIdRef = useRef(0);
   const inboxInitializedRef = useRef(false);
+  const knownOffersRef = useRef({});
+  const offersInitializedRef = useRef(false);
+  const offerRemindRef = useRef({ key: null, count: 0, lastAt: 0, dismissed: false });
+  const msgRemindRef = useRef({ key: null, count: 0, lastAt: 0, dismissed: false });
   const bannerTimerRef = useRef(null);
   const chatTaskRef = useRef(null);
   chatTaskRef.current = chatTask;
+  const selectedTaskIdRef = useRef(null);
+  selectedTaskIdRef.current = selectedTaskId;
+  const dueTaskRef = useRef(null);
+  dueTaskRef.current = dueTask;
+
+  function tryClaimRepeatAlert(remindRef, key) {
+    const now = Date.now();
+    const state = remindRef.current;
+    if (state.key !== key) {
+      remindRef.current = { key, count: 1, lastAt: now, dismissed: false };
+      return true;
+    }
+    if (state.dismissed || state.count >= 3 || now - state.lastAt < 25000) {
+      return false;
+    }
+    state.count += 1;
+    state.lastAt = now;
+    return true;
+  }
+
+  const showTopBanner = useCallback((alertObj) => {
+    setMsgBanner(alertObj);
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = setTimeout(() => {
+      setMsgBanner(null);
+    }, 4500);
+  }, []);
+
+  const checkCustomerActivity = useCallback(async () => {
+    if (!user) return;
+    try {
+      const [tasksRes, rawSnooze] = await Promise.all([
+        api.fetchTasks({ mine: 'customer' }),
+        AsyncStorage.getItem(SNOOZE_KEY),
+      ]);
+      const list = tasksRes.tasks || [];
+
+      let openOfferSum = 0;
+      let newestOfferAlert = null;
+      const nextMap = {};
+
+      list.forEach((t) => {
+        if (t.status === 'open') {
+          const count = Number(t.pending_offers_count ?? t.offers_count ?? 0);
+          openOfferSum += count;
+          nextMap[t.id] = count;
+          if (count > 0 && selectedTaskIdRef.current !== t.id) {
+            const prev = Number(knownOffersRef.current[t.id] || 0);
+            const isBrandNew = offersInitializedRef.current && count > prev;
+            const alertKey = `${t.id}:${count}`;
+            if (isBrandNew || tryClaimRepeatAlert(offerRemindRef, alertKey)) {
+              if (isBrandNew) {
+                offerRemindRef.current = {
+                  key: alertKey,
+                  count: 1,
+                  lastAt: Date.now(),
+                  dismissed: false,
+                };
+              }
+              newestOfferAlert = {
+                type: 'offer',
+                task: t,
+                title: isBrandNew
+                  ? `New Help Request • ${t.title}`
+                  : `Help Request Waiting • ${t.title}`,
+                preview: `${count} helper request${count === 1 ? '' : 's'} — tap to view & accept`,
+              };
+            }
+          }
+        }
+      });
+
+      if (openOfferSum === 0) {
+        offerRemindRef.current = { key: null, count: 0, lastAt: 0, dismissed: false };
+      }
+
+      knownOffersRef.current = nextMap;
+      offersInitializedRef.current = true;
+      setPendingRequestsCount(openOfferSum);
+
+      if (newestOfferAlert) {
+        showTopBanner(newestOfferAlert);
+        triggerLocalAlert({
+          title: 'New Help Request!',
+          body: `${newestOfferAlert.task.title} (${newestOfferAlert.task.offers_count} request${newestOfferAlert.task.offers_count === 1 ? '' : 's'})`,
+          data: { taskId: newestOfferAlert.task.id, type: 'offer' },
+        });
+      }
+
+      if (dueTaskRef.current || chatTaskRef.current) return;
+
+      const snoozeMap = rawSnooze ? JSON.parse(rawSnooze) : {};
+      const now = Date.now();
+      const candidate = list.find((t) => {
+        if (t.status !== 'assigned' || !t.scheduled_for) return false;
+        const dueMs = new Date(t.scheduled_for).getTime();
+        if (Number.isNaN(dueMs) || dueMs > now) return false;
+        const snoozeUntil = Number(snoozeMap[String(t.id)] || 0);
+        return now >= snoozeUntil;
+      });
+      if (candidate) {
+        setDueTask(candidate);
+        triggerLocalAlert({
+          title: 'Task Check-in',
+          body: `Is "${candidate.title}" done yet?`,
+          data: { taskId: candidate.id, type: 'checkin' },
+        });
+      }
+    } catch {
+      // silent background check
+    }
+  }, [user, showTopBanner]);
+
+  async function handleSnoozeDueTask(task) {
+    setDueTask(null);
+    if (!task?.id) return;
+    try {
+      const raw = await AsyncStorage.getItem(SNOOZE_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      map[String(task.id)] = Date.now() + 30 * 60 * 1000;
+      await AsyncStorage.setItem(SNOOZE_KEY, JSON.stringify(map));
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   const syncInboxResponse = useCallback(
     (res) => {
@@ -155,35 +291,56 @@ function HelpCircleApp() {
           highestMsgId = latest.id;
         }
         if (
-          inboxInitializedRef.current &&
           Number(item.unread_count || 0) > 0 &&
           latest.sender_id !== user?.id &&
-          chatTaskRef.current?.id !== item.task?.id &&
-          latest.id > lastNotifiedMsgIdRef.current
+          chatTaskRef.current?.id !== item.task?.id
         ) {
-          if (!newestAlert || latest.id > newestAlert.msgId) {
-            newestAlert = {
-              msgId: latest.id,
-              task: item.task,
-              senderName: latest.sender_name || 'New Message',
-              preview: latest.body,
-            };
+          const isBrandNew =
+            inboxInitializedRef.current && latest.id > lastNotifiedMsgIdRef.current;
+          const msgKey = String(latest.id);
+          if (isBrandNew || tryClaimRepeatAlert(msgRemindRef, msgKey)) {
+            if (isBrandNew) {
+              msgRemindRef.current = {
+                key: msgKey,
+                count: 1,
+                lastAt: Date.now(),
+                dismissed: false,
+              };
+            }
+            if (!newestAlert || latest.id > newestAlert.msgId) {
+              newestAlert = {
+                msgId: latest.id,
+                task: item.task,
+                senderName: latest.sender_name || 'New Message',
+                preview: latest.body,
+              };
+            }
           }
         }
       });
+
+      if (Number(res.total_unread || 0) === 0) {
+        msgRemindRef.current = { key: null, count: 0, lastAt: 0, dismissed: false };
+      }
 
       lastNotifiedMsgIdRef.current = highestMsgId;
       inboxInitializedRef.current = true;
 
       if (newestAlert) {
-        setMsgBanner(newestAlert);
-        if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
-        bannerTimerRef.current = setTimeout(() => {
-          setMsgBanner(null);
-        }, 5500);
+        showTopBanner({
+          type: 'message',
+          task: newestAlert.task,
+          title: `${newestAlert.senderName} • ${newestAlert.task?.title || 'Task Chat'}`,
+          preview: newestAlert.preview,
+        });
+        triggerLocalAlert({
+          title: `Message from ${newestAlert.senderName}`,
+          body: `${newestAlert.task?.title || 'Task Chat'}: ${newestAlert.preview}`,
+          data: { taskId: newestAlert.task?.id, type: 'message' },
+        });
       }
     },
-    [user?.id]
+    [user?.id, showTopBanner]
   );
 
   const pollInbox = useCallback(async () => {
@@ -203,6 +360,7 @@ function HelpCircleApp() {
       setUser(null);
       setSelectedTaskId(null);
       setChatTask(null);
+      setDueTask(null);
       setAuthRoute('login');
     });
 
@@ -278,20 +436,35 @@ function HelpCircleApp() {
   useEffect(() => {
     if (!user) {
       setUnreadCount(0);
+      setPendingRequestsCount(0);
       setMsgBanner(null);
       inboxInitializedRef.current = false;
       lastNotifiedMsgIdRef.current = 0;
+      offersInitializedRef.current = false;
+      knownOffersRef.current = {};
       return;
     }
+    initNotifications();
     pollInbox();
+    checkCustomerActivity();
     const timer = setInterval(pollInbox, 7000);
+    const activityTimer = setInterval(checkCustomerActivity, 10000);
     return () => {
       clearInterval(timer);
+      clearInterval(activityTimer);
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
-  }, [user, pollInbox]);
+  }, [user, pollInbox, checkCustomerActivity]);
 
-  function switchRoleMode(nextMode) {
+  function requestRoleSwitch(nextMode) {
+    if (nextMode === roleMode) return;
+    setPendingMode(nextMode);
+  }
+
+  function confirmRoleSwitch() {
+    if (!pendingMode) return;
+    const nextMode = pendingMode;
+    setPendingMode(null);
     setRoleMode(nextMode);
     if (activeTab === 'messages' || activeTab === 'profile') {
       return;
@@ -327,6 +500,7 @@ function HelpCircleApp() {
     setUser(null);
     setSelectedTaskId(null);
     setChatTask(null);
+    setDueTask(null);
     setAuthRoute('welcome');
   }
 
@@ -414,7 +588,10 @@ function HelpCircleApp() {
         <StatusBar style="dark" />
         <TaskDetailScreen
           taskId={selectedTaskId}
-          onBack={() => setSelectedTaskId(null)}
+          onBack={() => {
+            setSelectedTaskId(null);
+            checkCustomerActivity();
+          }}
           onOpenChat={(task) => {
             setMsgBanner(null);
             setChatTask(task);
@@ -431,21 +608,40 @@ function HelpCircleApp() {
     <View style={rootStyle}>
       <StatusBar style="dark" />
       {msgBanner ? (
-        <View style={[styles.msgPopupWrap, { top: topInset + 8 }]}>
+        <View style={[styles.msgPopupWrap, { top: topInset + 76 }]}>
           <Pressable
             onPress={() => {
               const targetTask = msgBanner.task;
+              const alertType = msgBanner.type;
+              if (alertType === 'offer') {
+                offerRemindRef.current.dismissed = true;
+              } else {
+                msgRemindRef.current.dismissed = true;
+              }
               setMsgBanner(null);
-              if (targetTask) setChatTask(targetTask);
+              if (!targetTask) return;
+              if (alertType === 'offer') {
+                setSelectedTaskId(targetTask.id);
+              } else {
+                setChatTask(targetTask);
+              }
             }}
             style={[styles.msgPopupCard, clayShadow(10)]}
           >
             <View style={styles.msgPopupIcon}>
-              <Ionicons name="chatbubble-ellipses" size={18} color="#FFFFFF" />
+              <Ionicons
+                name={
+                  msgBanner.type === 'offer'
+                    ? 'hand-left'
+                    : 'chatbubble-ellipses'
+                }
+                size={18}
+                color="#FFFFFF"
+              />
             </View>
             <View style={{ flex: 1, marginHorizontal: 10 }}>
               <Text style={styles.msgPopupTitle} numberOfLines={1}>
-                {msgBanner.senderName} • {msgBanner.task?.title}
+                {msgBanner.title}
               </Text>
               <Text style={styles.msgPopupBody} numberOfLines={1}>
                 {msgBanner.preview}
@@ -454,6 +650,11 @@ function HelpCircleApp() {
             <Pressable
               onPress={(e) => {
                 e.stopPropagation?.();
+                if (msgBanner.type === 'offer') {
+                  offerRemindRef.current.dismissed = true;
+                } else {
+                  msgRemindRef.current.dismissed = true;
+                }
                 setMsgBanner(null);
               }}
               style={styles.msgPopupClose}
@@ -469,7 +670,7 @@ function HelpCircleApp() {
 
           <View style={styles.modeSwitch}>
             <Pressable
-              onPress={() => switchRoleMode('customer')}
+              onPress={() => requestRoleSwitch('customer')}
               style={[
                 styles.modePill,
                 roleMode === 'customer' && styles.modePillActive,
@@ -485,7 +686,7 @@ function HelpCircleApp() {
               </Text>
             </Pressable>
             <Pressable
-              onPress={() => switchRoleMode('helper')}
+              onPress={() => requestRoleSwitch('helper')}
               style={[
                 styles.modePill,
                 roleMode === 'helper' && styles.modePillActive,
@@ -554,7 +755,12 @@ function HelpCircleApp() {
       <View style={[styles.tabBar, clayShadow(8)]}>
         {tabs.map((tab) => {
           const active = tab.id === currentTab.id;
-          const badge = tab.id === 'messages' ? unreadCount : 0;
+          const badge =
+            tab.id === 'messages'
+              ? unreadCount
+              : tab.id === 'myTasks'
+                ? pendingRequestsCount
+                : 0;
           return (
             <Pressable
               key={tab.id}
@@ -586,6 +792,59 @@ function HelpCircleApp() {
           );
         })}
       </View>
+
+      <TaskCheckInModal
+        task={dueTask}
+        onSnooze={handleSnoozeDueTask}
+        onDoneAndClosed={() => {
+          setDueTask(null);
+          pollInbox();
+        }}
+      />
+
+      <Modal
+        visible={Boolean(pendingMode)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPendingMode(null)}
+      >
+        <View style={styles.modeModalBackdrop}>
+          <ClayCard style={[styles.modeModalCard, clayShadow(12)]}>
+            <View style={[styles.modeModalArtWrap, clayShadow(6)]}>
+              <Image
+                source={
+                  pendingMode === 'helper'
+                    ? require('./assets/help-and-earn.jpg')
+                    : require('./assets/welcome-hero.jpg')
+                }
+                style={styles.modeModalArt}
+                resizeMode="cover"
+              />
+            </View>
+            <Text style={styles.modeModalTitle}>
+              {pendingMode === 'helper'
+                ? 'Switch to Help & Earn?'
+                : 'Switch to Need Help?'}
+            </Text>
+            <Text style={styles.modeModalText}>
+              {pendingMode === 'helper'
+                ? 'You are switching to Help & Earn mode. Find nearby tasks, send help requests, and earn money.'
+                : 'You are switching to Need Help mode. Post a task and get help from neighbours nearby.'}
+            </Text>
+            <ClayButton
+              title="OK, Switch"
+              onPress={confirmRoleSwitch}
+              style={{ width: '100%', marginBottom: 8 }}
+            />
+            <ClayButton
+              title="Cancel"
+              variant="secondary"
+              onPress={() => setPendingMode(null)}
+              style={{ width: '100%' }}
+            />
+          </ClayCard>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -804,5 +1063,43 @@ const styles = StyleSheet.create({
     backgroundColor: '#EF4444',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  modeModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(22, 43, 37, 0.45)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modeModalCard: {
+    alignItems: 'center',
+    padding: 22,
+  },
+  modeModalArtWrap: {
+    width: 116,
+    height: 116,
+    borderRadius: 28,
+    overflow: 'hidden',
+    backgroundColor: '#E8F2EE',
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
+    marginBottom: 14,
+  },
+  modeModalArt: {
+    width: '100%',
+    height: '100%',
+  },
+  modeModalTitle: {
+    fontSize: 19,
+    fontWeight: '900',
+    color: CLAY.text,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  modeModalText: {
+    fontSize: 13.5,
+    lineHeight: 19.5,
+    color: CLAY.textMuted,
+    textAlign: 'center',
+    marginBottom: 18,
   },
 });

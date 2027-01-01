@@ -105,6 +105,14 @@ class Task extends Model
         return in_array($this->status, [
             self::STATUS_ASSIGNED,
             self::STATUS_COMPLETED,
+        ], true);
+    }
+
+    public function allowsChatHistory(): bool
+    {
+        return in_array($this->status, [
+            self::STATUS_ASSIGNED,
+            self::STATUS_COMPLETED,
             self::STATUS_CLOSED,
         ], true);
     }

@@ -197,6 +197,20 @@ export default function TaskDetailScreen({ taskId, onBack, onOpenChat }) {
           {task.landmark ? (
             <Text style={styles.meta}>🚩 Landmark: {task.landmark}</Text>
           ) : null}
+          {task.scheduled_for ? (
+            <Text style={styles.meta}>
+              🕒 Check-in Time:{' '}
+              {new Date(task.scheduled_for).toLocaleDateString([], {
+                month: 'short',
+                day: 'numeric',
+              })}{' '}
+              at{' '}
+              {new Date(task.scheduled_for).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </Text>
+          ) : null}
           <Text style={styles.meta}>💵 {task.payment_note}</Text>
           {task.customer ? (
             <Text style={styles.meta}>

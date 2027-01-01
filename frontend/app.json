@@ -23,7 +23,8 @@
       "versionCode": 1,
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "POST_NOTIFICATIONS"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#1EAA87",
@@ -46,7 +47,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#E8F2EE"
         }
-      ]
+      ],
+      "expo-notifications"
     ],
     "web": {
       "favicon": "./assets/favicon.png"

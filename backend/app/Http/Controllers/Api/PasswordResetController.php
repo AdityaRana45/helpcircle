@@ -10,6 +10,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
 class PasswordResetController extends Controller
@@ -41,9 +43,68 @@ class PasswordResetController extends Controller
                 ]);
             });
 
-            Mail::to($user->email)->send(
-                new PasswordResetOtpMail($otp, $user->name, self::OTP_TTL_MINUTES)
-            );
+            try {
+                $webhookUrl = trim((string) config('services.mail_webhook.url', ''));
+                $brevoKey = trim((string) config('services.brevo.key', ''));
+                $html = view('emails.password_reset_otp', [
+                    'otp' => $otp,
+                    'recipientName' => $user->name,
+                    'expiresMinutes' => self::OTP_TTL_MINUTES,
+                ])->render();
+
+                if ($webhookUrl !== '') {
+                    $resp = Http::timeout(12)
+                        ->withHeaders(['Accept' => 'application/json'])
+                        ->post($webhookUrl, [
+                            'secret' => trim((string) config('services.mail_webhook.secret', '')),
+                            'to' => $user->email,
+                            'name' => $user->name,
+                            'subject' => 'Your HelpCircle Password Reset OTP',
+                            'html' => $html,
+                            'text' => "Hi {$user->name}, your HelpCircle OTP is {$otp}. It expires in ".self::OTP_TTL_MINUTES.' minutes.',
+                        ]);
+
+                    if ($resp->failed() || ($resp->json('ok') === false)) {
+                        Log::error('Mail webhook OTP send failed', ['status' => $resp->status(), 'body' => $resp->body()]);
+                        return response()->json([
+                            'message' => 'Could not send OTP email right now. Please try again shortly.',
+                        ], 502);
+                    }
+                } elseif ($brevoKey !== '') {
+                    $resp = Http::timeout(12)
+                        ->withHeaders([
+                            'api-key' => $brevoKey,
+                            'Accept' => 'application/json',
+                        ])
+                        ->post('https://api.brevo.com/v3/smtp/email', [
+                            'sender' => [
+                                'name' => config('mail.from.name', 'HelpCircle'),
+                                'email' => config('mail.from.address', 'adityaranacode@gmail.com'),
+                            ],
+                            'to' => [
+                                ['email' => $user->email, 'name' => $user->name],
+                            ],
+                            'subject' => 'Your HelpCircle Password Reset OTP',
+                            'htmlContent' => $html,
+                        ]);
+
+                    if ($resp->failed()) {
+                        Log::error('Brevo OTP send failed', ['status' => $resp->status(), 'body' => $resp->body()]);
+                        return response()->json([
+                            'message' => 'Could not send OTP email right now. Please try again shortly.',
+                        ], 502);
+                    }
+                } else {
+                    Mail::to($user->email)->send(
+                        new PasswordResetOtpMail($otp, $user->name, self::OTP_TTL_MINUTES)
+                    );
+                }
+            } catch (\Throwable $e) {
+                Log::error('OTP mail error: '.$e->getMessage());
+                return response()->json([
+                    'message' => 'Email service could not send OTP right now. Please try again shortly.',
+                ], 502);
+            }
         }
 
         return response()->json([

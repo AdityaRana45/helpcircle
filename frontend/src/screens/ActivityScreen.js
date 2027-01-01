@@ -210,11 +210,35 @@ export default function ActivityScreen({
                     </View>
                     <Text style={styles.title}>{task.title}</Text>
                     <View style={styles.cardBottomRow}>
-                      <Text style={[styles.meta, { flex: 1 }]} numberOfLines={1}>
-                        {task.offers_count} helper request
-                        {task.offers_count === 1 ? '' : 's'} •{' '}
-                        {task.location_name}
-                      </Text>
+                      {task.status === 'open' &&
+                      Number(
+                        task.pending_offers_count ?? task.offers_count ?? 0
+                      ) > 0 ? (
+                        <View style={styles.pendingAlertPill}>
+                          <Text style={styles.pendingAlertText} numberOfLines={1}>
+                            ●{' '}
+                            {Number(
+                              task.pending_offers_count ?? task.offers_count
+                            )}{' '}
+                            helper request
+                            {Number(
+                              task.pending_offers_count ?? task.offers_count
+                            ) === 1
+                              ? ''
+                              : 's'}{' '}
+                            • {task.location_name}
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text
+                          style={[styles.meta, { flex: 1 }]}
+                          numberOfLines={1}
+                        >
+                          {task.offers_count} helper request
+                          {task.offers_count === 1 ? '' : 's'} •{' '}
+                          {task.location_name}
+                        </Text>
+                      )}
                       {task.permissions?.can_chat && onOpenChat ? (
                         <Pressable
                           onPress={(e) => {
@@ -371,6 +395,19 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: CLAY.textMuted,
     fontWeight: '600',
+  },
+  pendingAlertPill: {
+    flex: 1,
+    backgroundColor: '#FEE2E2',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignSelf: 'flex-start',
+  },
+  pendingAlertText: {
+    color: '#DC2626',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
   cardBottomRow: {
     flexDirection: 'row',

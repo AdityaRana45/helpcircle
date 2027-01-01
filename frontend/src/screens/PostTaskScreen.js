@@ -1,21 +1,100 @@
-import { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import AboutHelpCircleModal from '../components/AboutHelpCircleModal';
-import {
-  ClayButton,
-  ClayCard,
-  ClayInput,
-} from '../components/ClayUI';
+import { ClayButton, ClayCard, ClayInput, ClayPill } from '../components/ClayUI';
 import { CURRENCY_SYMBOL } from '../config/api';
 import { CATEGORY_ITEMS } from '../config/categories';
 import { api } from '../services/apiClient';
 import { CLAY, clayShadow } from '../theme/clay';
 import { getCurrentLocation } from '../utils/location';
 
+const CATEGORY_DEFAULT_TITLES = {
+  Delivery: 'Delivery',
+  Cleaning: 'Cleaning',
+  Moving: 'Moving',
+  Shopping: 'Shopping',
+  'Tech Help': 'Tech Help',
+  Other: '',
+};
+
+const TIMING_OPTIONS = [
+  { id: '1h', label: 'In 1 hr', minutes: 60 },
+  { id: '2h', label: 'In 2 hrs', minutes: 120 },
+  { id: '4h', label: 'In 4 hrs', minutes: 240 },
+  { id: '1d', label: 'Tomorrow', minutes: 1440 },
+  { id: 'custom', label: 'Custom Date & Time', minutes: null },
+  { id: 'any', label: 'Anytime', minutes: null },
+];
+
+const QUICK_HOURS = [
+  { label: '9 AM', hour: 9, min: 0 },
+  { label: '11 AM', hour: 11, min: 0 },
+  { label: '1 PM', hour: 13, min: 0 },
+  { label: '4 PM', hour: 16, min: 0 },
+  { label: '6 PM', hour: 18, min: 0 },
+  { label: '8 PM', hour: 20, min: 0 },
+];
+
+function buildDayChoices() {
+  const choices = [];
+  for (let offset = 0; offset < 4; offset += 1) {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    const shortDate = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const label =
+      offset === 0
+        ? `Today (${shortDate})`
+        : offset === 1
+          ? `Tomorrow (${shortDate})`
+          : shortDate;
+    choices.push({ offset, label });
+  }
+  return choices;
+}
+
 export default function PostTaskScreen({ user, onPosted }) {
-  const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Delivery');
+  const [title, setTitle] = useState(CATEGORY_DEFAULT_TITLES.Delivery);
+  const [customTitleEdited, setCustomTitleEdited] = useState(false);
   const [budget, setBudget] = useState('');
+  const [timingOption, setTimingOption] = useState('2h');
+  const [dayOffset, setDayOffset] = useState(0);
+  const [customMinutesOfDay, setCustomMinutesOfDay] = useState(() => {
+    const d = new Date(Date.now() + 120 * 60000);
+    const mins = d.getHours() * 60 + Math.ceil(d.getMinutes() / 15) * 15;
+    return mins >= 1440 ? 1425 : mins;
+  });
+  const dayChoices = useMemo(() => buildDayChoices(), []);
+
+  const scheduledDate = useMemo(() => {
+    if (timingOption === 'any') return null;
+    if (timingOption === 'custom') {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() + dayOffset);
+      d.setMinutes(customMinutesOfDay);
+      return d;
+    }
+    const preset = TIMING_OPTIONS.find((t) => t.id === timingOption);
+    return preset?.minutes
+      ? new Date(Date.now() + preset.minutes * 60000)
+      : null;
+  }, [timingOption, dayOffset, customMinutesOfDay]);
+
+  const scheduledLabel = useMemo(() => {
+    if (!scheduledDate) return 'No check-in reminder (Anytime)';
+    const dateStr = scheduledDate.toLocaleDateString([], {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+    });
+    const timeStr = scheduledDate.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    return `${dateStr} at ${timeStr}`;
+  }, [scheduledDate]);
   const [locationName, setLocationName] = useState(user?.neighborhood || '');
   const [address, setAddress] = useState('');
   const [landmark, setLandmark] = useState('');
@@ -48,6 +127,20 @@ export default function PostTaskScreen({ user, onPosted }) {
     );
   }
 
+  function handleSelectCategory(nextCat) {
+    setCategory(nextCat);
+    if (nextCat === 'Other') {
+      if (!customTitleEdited) {
+        setTitle('');
+      }
+      return;
+    }
+    if (!customTitleEdited || !title.trim()) {
+      setTitle(CATEGORY_DEFAULT_TITLES[nextCat] ?? nextCat);
+      setCustomTitleEdited(false);
+    }
+  }
+
   async function handleSubmit() {
     setError('');
     const numBudget = Number(budget);
@@ -65,6 +158,8 @@ export default function PostTaskScreen({ user, onPosted }) {
 
     setLoading(true);
     try {
+      const scheduledFor = scheduledDate ? scheduledDate.toISOString() : null;
+
       const res = await api.createTask({
         title: title.trim(),
         description: description.trim(),
@@ -75,9 +170,12 @@ export default function PostTaskScreen({ user, onPosted }) {
         landmark: landmark.trim(),
         latitude: coords?.latitude,
         longitude: coords?.longitude,
+        scheduled_for: scheduledFor,
         payment_note: 'Direct cash / UPI payment after work is done',
       });
-      setTitle('');
+      setCategory('Delivery');
+      setTitle(CATEGORY_DEFAULT_TITLES.Delivery);
+      setCustomTitleEdited(false);
       setBudget('');
       setAddress('');
       setLandmark('');
@@ -128,9 +226,16 @@ export default function PostTaskScreen({ user, onPosted }) {
 
         <ClayInput
           label="What do you need help with?"
-          placeholder="e.g., Pick up groceries from nearby shop"
+          placeholder={
+            category === 'Other'
+              ? 'Enter your task title (required for Other)'
+              : 'e.g., Pick up groceries from nearby shop'
+          }
           value={title}
-          onChangeText={setTitle}
+          onChangeText={(val) => {
+            setTitle(val);
+            setCustomTitleEdited(val.trim().length > 0 && val !== (CATEGORY_DEFAULT_TITLES[category] ?? ''));
+          }}
         />
 
         <Text style={styles.label}>Category</Text>
@@ -144,7 +249,7 @@ export default function PostTaskScreen({ user, onPosted }) {
             return (
               <Pressable
                 key={cat.name}
-                onPress={() => setCategory(cat.name)}
+                onPress={() => handleSelectCategory(cat.name)}
                 style={[
                   styles.catTile,
                   clayShadow(selected ? 5 : 2),
@@ -209,6 +314,104 @@ export default function PostTaskScreen({ user, onPosted }) {
           value={landmark}
           onChangeText={setLandmark}
         />
+
+        <Text style={styles.label}>When should this be done? (Date & Time)</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 8 }}
+        >
+          {TIMING_OPTIONS.map((opt) => (
+            <View key={opt.id} style={{ marginRight: 8 }}>
+              <ClayPill
+                label={opt.label}
+                selected={timingOption === opt.id}
+                onPress={() => setTimingOption(opt.id)}
+              />
+            </View>
+          ))}
+        </ScrollView>
+
+        <Pressable
+          onPress={() =>
+            setTimingOption((prev) => (prev === 'custom' ? '2h' : 'custom'))
+          }
+          style={styles.schedulePreview}
+        >
+          <Ionicons name="calendar-outline" size={16} color={CLAY.primaryLip} />
+          <Text style={styles.schedulePreviewText}>{scheduledLabel}</Text>
+          <Text style={styles.scheduleEditLink}>
+            {timingOption === 'custom' ? 'Done' : 'Change'}
+          </Text>
+        </Pressable>
+
+        {timingOption === 'custom' ? (
+          <View style={styles.customPickerBox}>
+            <Text style={styles.subLabel}>Select Date</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 8 }}
+            >
+              {dayChoices.map((d) => (
+                <View key={d.offset} style={{ marginRight: 8 }}>
+                  <ClayPill
+                    label={d.label}
+                    selected={dayOffset === d.offset}
+                    onPress={() => setDayOffset(d.offset)}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+
+            <Text style={styles.subLabel}>Select Time</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 10 }}
+            >
+              {QUICK_HOURS.map((q) => {
+                const mins = q.hour * 60 + q.min;
+                return (
+                  <View key={q.label} style={{ marginRight: 8 }}>
+                    <ClayPill
+                      label={q.label}
+                      selected={customMinutesOfDay === mins}
+                      onPress={() => setCustomMinutesOfDay(mins)}
+                    />
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.stepperRow}>
+              <Pressable
+                onPress={() =>
+                  setCustomMinutesOfDay((m) => Math.max(0, m - 15))
+                }
+                style={[styles.stepBtn, clayShadow(2)]}
+              >
+                <Text style={styles.stepBtnText}>- 15 min</Text>
+              </Pressable>
+              <Text style={styles.stepperTime}>
+                {scheduledDate
+                  ? scheduledDate.toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : ''}
+              </Text>
+              <Pressable
+                onPress={() =>
+                  setCustomMinutesOfDay((m) => Math.min(1425, m + 15))
+                }
+                style={[styles.stepBtn, clayShadow(2)]}
+              >
+                <Text style={styles.stepBtnText}>+ 15 min</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
         <ClayInput
           label="Details & Timing"
@@ -292,6 +495,61 @@ const styles = StyleSheet.create({
     color: CLAY.text,
     marginBottom: 8,
     marginLeft: 4,
+  },
+  schedulePreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E0F5EE',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 12,
+  },
+  schedulePreviewText: {
+    flex: 1,
+    marginLeft: 8,
+    fontSize: 13,
+    fontWeight: '800',
+    color: CLAY.primaryLip,
+  },
+  scheduleEditLink: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: CLAY.primary,
+    textDecorationLine: 'underline',
+  },
+  customPickerBox: {
+    backgroundColor: CLAY.recessed,
+    borderRadius: 18,
+    padding: 12,
+    marginBottom: 14,
+  },
+  subLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: CLAY.textMuted,
+    marginBottom: 6,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stepBtn: {
+    backgroundColor: CLAY.surface,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  stepBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: CLAY.text,
+  },
+  stepperTime: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: CLAY.primaryLip,
   },
   catRow: {
     paddingBottom: 14,

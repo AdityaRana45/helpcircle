@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Mail\PasswordResetOtpMail;
 use App\Models\Task;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
@@ -121,6 +122,7 @@ class HelpCircleFlowTest extends TestCase
         $this->asUserToken($customerToken)->postJson("/api/offers/{$offer1Id}/accept")
             ->assertOk()
             ->assertJsonPath('task.status', Task::STATUS_ASSIGNED)
+            ->assertJsonPath('task.pending_offers_count', 0)
             ->assertJsonPath('task.selected_helper_id', $helper1Id)
             ->assertJsonPath('task.agreed_amount', 450)
             ->assertJsonPath('task.selected_helper.phone', '9900000002');
@@ -180,6 +182,16 @@ class HelpCircleFlowTest extends TestCase
         ])->assertCreated();
 
         $this->assertEquals(Task::STATUS_CLOSED, $rateRes->json('task.status'));
+        $this->assertFalse($rateRes->json('task.permissions.can_chat'));
+        $this->assertFalse($rateRes->json('task.permissions.can_call'));
+
+        $this->asUserToken($customerToken)->postJson("/api/tasks/{$taskId}/messages", [
+            'body' => 'Trying to message after closed',
+        ])->assertStatus(403);
+
+        $this->asUserToken($customerToken)->getJson('/api/messages/inbox')
+            ->assertOk()
+            ->assertJsonCount(0, 'conversations');
 
         $this->assertDatabaseHas('users', [
             'id' => $helper1Id,
@@ -255,6 +267,36 @@ class HelpCircleFlowTest extends TestCase
             'login' => 'reset@example.com',
             'password' => 'newpass123',
         ])->assertOk();
+
+        config(['services.brevo.key' => 'test-brevo-key']);
+        Http::fake([
+            'https://api.brevo.com/v3/smtp/email' => Http::response(['messageId' => '<abc@brevo>'], 201),
+        ]);
+
+        $this->postJson('/api/auth/forgot-password', [
+            'email' => 'reset@example.com',
+        ])->assertOk();
+
+        Http::assertSent(fn ($req) => $req->url() === 'https://api.brevo.com/v3/smtp/email'
+            && $req->hasHeader('api-key', 'test-brevo-key')
+            && $req['to'][0]['email'] === 'reset@example.com');
+
+        config([
+            'services.brevo.key' => null,
+            'services.mail_webhook.url' => 'https://script.google.com/macros/s/fake/exec',
+            'services.mail_webhook.secret' => 'hc-secret',
+        ]);
+        Http::fake([
+            'https://script.google.com/macros/s/fake/exec' => Http::response(['ok' => true], 200),
+        ]);
+
+        $this->postJson('/api/auth/forgot-password', [
+            'email' => 'reset@example.com',
+        ])->assertOk();
+
+        Http::assertSent(fn ($req) => $req->url() === 'https://script.google.com/macros/s/fake/exec'
+            && $req['secret'] === 'hc-secret'
+            && $req['to'] === 'reset@example.com');
     }
 
     public function test_phone_must_be_10_digits_and_compliance_endpoints_work(): void

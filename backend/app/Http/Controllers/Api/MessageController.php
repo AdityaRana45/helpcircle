@@ -21,7 +21,6 @@ class MessageController extends Controller
             ->whereIn('status', [
                 Task::STATUS_ASSIGNED,
                 Task::STATUS_COMPLETED,
-                Task::STATUS_CLOSED,
             ])
             ->where(function ($q) use ($user) {
                 $q->where('customer_id', $user->id)
@@ -72,7 +71,7 @@ class MessageController extends Controller
     {
         $user = $request->user();
 
-        if (! $task->isParticipant($user) || ! $task->allowsContactSharing()) {
+        if (! $task->isParticipant($user) || ! $task->allowsChatHistory()) {
             return response()->json(['message' => 'Chat is available only between the customer and selected helper.'], 403);
         }
 
@@ -99,7 +98,10 @@ class MessageController extends Controller
         $user = $request->user();
 
         if (! $task->isParticipant($user) || ! $task->allowsContactSharing()) {
-            return response()->json(['message' => 'Chat is available only between the customer and selected helper.'], 403);
+            $msg = $task->status === Task::STATUS_CLOSED
+                ? 'This task is reviewed and closed. Chat is now closed.'
+                : 'Chat is available only between the customer and selected helper.';
+            return response()->json(['message' => $msg], 403);
         }
 
         $validated = $request->validate([

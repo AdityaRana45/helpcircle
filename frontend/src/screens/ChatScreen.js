@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -21,6 +22,9 @@ export default function ChatScreen({ task, currentUser, onBack }) {
   const [error, setError] = useState('');
   const scrollRef = useRef(null);
   const lastIdRef = useRef(null);
+
+  const isClosed =
+    task.status === 'closed' || task.status === 'cancelled';
 
   const counterpart =
     task.permissions?.is_customer ? task.selected_helper : task.customer;
@@ -159,24 +163,33 @@ export default function ChatScreen({ task, currentUser, onBack }) {
         </ScrollView>
       )}
 
-      <View style={[styles.composer, clayShadow(6)]}>
-        <TextInput
-          style={styles.input}
-          placeholder="Write a message..."
-          placeholderTextColor="#7D968E"
-          value={body}
-          onChangeText={setBody}
-          onSubmitEditing={handleSend}
-          returnKeyType="send"
-        />
-        <ClayButton
-          title="Send"
-          onPress={handleSend}
-          loading={sending}
-          style={styles.sendBtn}
-          textStyle={{ fontSize: 13.5 }}
-        />
-      </View>
+      {isClosed ? (
+        <View style={[styles.closedComposer, clayShadow(6)]}>
+          <Ionicons name="lock-closed" size={16} color={CLAY.textMuted} />
+          <Text style={styles.closedComposerText}>
+            Task reviewed & closed — chat is now closed.
+          </Text>
+        </View>
+      ) : (
+        <View style={[styles.composer, clayShadow(6)]}>
+          <TextInput
+            style={styles.input}
+            placeholder="Write a message..."
+            placeholderTextColor="#7D968E"
+            value={body}
+            onChangeText={setBody}
+            onSubmitEditing={handleSend}
+            returnKeyType="send"
+          />
+          <ClayButton
+            title="Send"
+            onPress={handleSend}
+            loading={sending}
+            style={styles.sendBtn}
+            textStyle={{ fontSize: 13.5 }}
+          />
+        </View>
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -308,5 +321,22 @@ const styles = StyleSheet.create({
   sendBtn: {
     paddingVertical: 11,
     paddingHorizontal: 16,
+  },
+  closedComposer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: CLAY.recessed,
+    marginHorizontal: 12,
+    marginBottom: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 24,
+  },
+  closedComposerText: {
+    marginLeft: 8,
+    fontSize: 13,
+    fontWeight: '700',
+    color: CLAY.textMuted,
   },
 });

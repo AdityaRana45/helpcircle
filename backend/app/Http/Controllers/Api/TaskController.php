@@ -26,7 +26,10 @@ class TaskController extends Controller
 
         $query = Task::query()
             ->with(['customer', 'selectedHelper', 'offers.helper', 'ratings'])
-            ->withCount('offers');
+            ->withCount([
+                'offers',
+                'offers as pending_offers_count' => fn ($q) => $q->where('status', Offer::STATUS_PENDING),
+            ]);
 
         $mine = $request->query('mine');
         if ($mine === 'customer') {
