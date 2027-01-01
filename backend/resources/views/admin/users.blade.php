@@ -5,11 +5,11 @@
 @section('content')
     <div class="clay-card">
         <div class="card-header">
-            <h2 class="card-title">Users ({{ $users->total() }})</h2>
+            <h2 class="card-title">Users ({{ $users->count() }})</h2>
         </div>
 
         <form method="GET" action="{{ route('admin.users') }}" class="filter-bar">
-            <input type="text" name="search" value="{{ $search }}" placeholder="Search users by name, email, phone, or area..." class="input input-search">
+            <input type="text" name="search" value="{{ $search }}" placeholder="Server filter by name, email, phone, or area..." class="input input-search">
             <select name="status" class="select">
                 <option value="all" {{ ($status ?? 'all') === 'all' ? 'selected' : '' }}>All Users</option>
                 <option value="active" {{ ($status ?? 'all') === 'active' ? 'selected' : '' }}>Active</option>
@@ -22,7 +22,7 @@
         </form>
 
         <div class="table-wrap">
-            <table>
+            <table class="hc-datatable" data-page-length="15">
                 <thead>
                     <tr>
                         <th>ID</th>
@@ -32,7 +32,7 @@
                         <th>Posted</th>
                         <th>Completed</th>
                         <th>Status</th>
-                        <th>Actions</th>
+                        <th class="no-sort">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -51,7 +51,7 @@
                             <td>{{ $u->neighborhood ?? '—' }}</td>
                             <td>{{ $u->posted_tasks_count }}</td>
                             <td>{{ $u->completed_tasks_count }} (★ {{ number_format($u->rating_avg, 1) }})</td>
-                            <td>
+                            <td data-user-status>
                                 @if ($u->is_blocked)
                                     <span class="status-pill s-cancelled">Blocked</span>
                                 @else
@@ -62,43 +62,28 @@
                                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
                                     <a href="{{ route('admin.users.edit', $u) }}" class="btn btn-soft">Edit</a>
                                     @if (! $u->is_admin)
-                                        <form method="POST" action="{{ route('admin.users.toggle-block', $u) }}" style="margin:0;">
-                                            @csrf
-                                            <button type="submit" class="btn {{ $u->is_blocked ? 'btn-primary' : 'btn-soft' }}">
-                                                {{ $u->is_blocked ? 'Unblock' : 'Block' }}
-                                            </button>
-                                        </form>
-                                        <form method="POST" action="{{ route('admin.users.destroy', $u) }}" style="margin:0;" onsubmit="return confirm('Delete user {{ $u->name }}?')">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-danger">Delete</button>
-                                        </form>
+                                        <button type="button"
+                                            class="btn {{ $u->is_blocked ? 'btn-primary' : 'btn-soft' }}"
+                                            data-ajax-toggle-block
+                                            data-url="{{ route('admin.users.toggle-block', $u) }}">
+                                            {{ $u->is_blocked ? 'Unblock' : 'Block' }}
+                                        </button>
+                                        <button type="button"
+                                            class="btn btn-danger"
+                                            data-ajax-delete
+                                            data-confirm="Delete user {{ $u->name }}?"
+                                            data-url="{{ route('admin.users.destroy', $u) }}">
+                                            Delete
+                                        </button>
                                     @endif
                                 </div>
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="8" class="muted">No users found.</td></tr>
+                        <tr data-empty-row="1"><td colspan="8" class="muted">No users found.</td></tr>
                     @endforelse
                 </tbody>
             </table>
-        </div>
-
-        <div class="pagination-row">
-            <div>Showing {{ $users->firstItem() ?? 0 }}–{{ $users->lastItem() ?? 0 }} of {{ $users->total() }}</div>
-            <div class="page-links">
-                @if ($users->onFirstPage())
-                    <span class="page-btn muted">← Prev</span>
-                @else
-                    <a href="{{ $users->previousPageUrl() }}" class="page-btn">← Prev</a>
-                @endif
-                <span class="page-btn active">{{ $users->currentPage() }}</span>
-                @if ($users->hasMorePages())
-                    <a href="{{ $users->nextPageUrl() }}" class="page-btn">Next →</a>
-                @else
-                    <span class="page-btn muted">Next →</span>
-                @endif
-            </div>
         </div>
     </div>
 @endsection

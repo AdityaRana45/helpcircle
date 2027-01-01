@@ -181,6 +181,13 @@ export default function NearbyTasksMapCard({
     [tasks]
   );
 
+  const pinsKey = mappableTasks
+    .map(
+      (t) =>
+        `${t.id}:${Number(t.latitude).toFixed(4)}:${Number(t.longitude).toFixed(4)}:${Math.round(Number(t.agreed_amount ?? t.budget ?? 0))}`
+    )
+    .join('|');
+
   const pins = useMemo(
     () =>
       mappableTasks.map((t) => ({
@@ -191,12 +198,18 @@ export default function NearbyTasksMapCard({
           Number(t.agreed_amount ?? t.budget ?? 0)
         )}`,
       })),
-    [mappableTasks]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pinsKey]
   );
+
+  const coordsKey = coords
+    ? `${coords.latitude.toFixed(4)},${coords.longitude.toFixed(4)}`
+    : '';
 
   const miniHtml = useMemo(
     () => buildLeafletHtml({ pins, userCoords: coords, interactive: false }),
-    [pins, coords]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pinsKey, coordsKey]
   );
 
   const fullHtml = useMemo(
@@ -204,7 +217,8 @@ export default function NearbyTasksMapCard({
       fullMapOpen
         ? buildLeafletHtml({ pins, userCoords: coords, interactive: true })
         : '',
-    [fullMapOpen, pins, coords]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fullMapOpen, pinsKey, coordsKey]
   );
 
   const selectedTask = useMemo(
@@ -222,7 +236,9 @@ export default function NearbyTasksMapCard({
         onPress={() => setFullMapOpen(true)}
         style={[styles.card, clayShadow(6)]}
       >
-        <MapSurface html={miniHtml} style={styles.miniWebView} />
+        <View pointerEvents="none" style={{ flex: 1 }}>
+          <MapSurface html={miniHtml} style={styles.miniWebView} />
+        </View>
 
         <View pointerEvents="none" style={styles.topBadge}>
           <Text style={styles.topCount}>

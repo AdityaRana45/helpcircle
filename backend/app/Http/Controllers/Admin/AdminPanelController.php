@@ -9,9 +9,12 @@ use App\Models\Report;
 use App\Models\Task;
 use App\Models\User;
 use App\Support\HelpCircleFormatter;
+use App\Support\OtpMailer;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -29,35 +32,63 @@ class AdminPanelController extends Controller
         ];
     }
 
-    public function dashboard(): View
+    private function computeStats(): array
     {
-        $stats = [
+        $avgRating = Rating::avg('stars');
+
+        return [
             'total_users' => User::where('is_admin', false)->count(),
+            'blocked_users' => User::where('is_admin', false)->where('is_blocked', true)->count(),
             'total_tasks' => Task::count(),
             'open_tasks' => Task::where('status', Task::STATUS_OPEN)->count(),
             'assigned_tasks' => Task::where('status', Task::STATUS_ASSIGNED)->count(),
             'completed_tasks' => Task::whereIn('status', [Task::STATUS_COMPLETED, Task::STATUS_CLOSED])->count(),
+            'cancelled_tasks' => Task::where('status', Task::STATUS_CANCELLED)->count(),
             'total_offers' => Offer::count(),
+            'pending_offers' => Offer::where('status', Offer::STATUS_PENDING)->count(),
             'total_ratings' => Rating::count(),
+            'avg_rating' => $avgRating ? round((float) $avgRating, 1) : 0.0,
+            'pending_reports' => Report::where('status', Report::STATUS_PENDING)->count(),
+            'total_reports' => Report::count(),
         ];
+    }
 
+    public function dashboard(): View
+    {
         $recentTasks = Task::with(['customer', 'selectedHelper'])
             ->withCount('offers')
             ->latest()
-            ->limit(8)
+            ->limit(25)
+            ->get();
+
+        $pendingReports = Report::with(['reporter', 'reportedUser', 'task'])
+            ->where('status', Report::STATUS_PENDING)
+            ->latest()
+            ->limit(15)
             ->get();
 
         $topHelpers = User::where('is_admin', false)
             ->orderByDesc('completed_tasks_count')
             ->orderByDesc('rating_avg')
-            ->limit(5)
+            ->limit(10)
             ->get();
 
         return view('admin.dashboard', [
             'navCounts' => $this->navCounts(),
-            'stats' => $stats,
+            'stats' => $this->computeStats(),
             'recentTasks' => $recentTasks,
+            'pendingReports' => $pendingReports,
             'topHelpers' => $topHelpers,
+        ]);
+    }
+
+    public function dashboardStats(): JsonResponse
+    {
+        return response()->json([
+            'ok' => true,
+            'stats' => $this->computeStats(),
+            'navCounts' => $this->navCounts(),
+            'refreshed_at' => now()->format('H:i:s'),
         ]);
     }
 
@@ -80,8 +111,8 @@ class AdminPanelController extends Controller
                 });
             })
             ->latest()
-            ->paginate(15)
-            ->withQueryString();
+            ->limit(500)
+            ->get();
 
         return view('admin.users', [
             'navCounts' => $this->navCounts(),
@@ -99,7 +130,28 @@ class AdminPanelController extends Controller
         ]);
     }
 
-    public function updateUser(Request $request, User $user): RedirectResponse
+    public function sendUserOtp(Request $request, User $user): JsonResponse
+    {
+        $target = $user->is_admin ? $user : $request->user();
+
+        try {
+            OtpMailer::sendForUser($target, 'HelpCircle Admin Password Change OTP');
+        } catch (\Throwable $e) {
+            Log::error('Admin edit user OTP send error: '.$e->getMessage());
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'Could not send OTP email right now. Please try again shortly.',
+            ], 502);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => "6-digit OTP sent to {$target->email}.",
+        ]);
+    }
+
+    public function updateUser(Request $request, User $user): RedirectResponse|JsonResponse
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
@@ -110,14 +162,29 @@ class AdminPanelController extends Controller
             'pincode' => ['nullable', 'digits:6'],
             'bio' => ['nullable', 'string', 'max:500'],
             'password' => ['nullable', 'string', 'min:6'],
+            'otp' => ['nullable', 'digits:6'],
             'is_blocked' => ['nullable', 'boolean'],
         ], [
             'phone.digits' => 'Phone number must be exactly 10 digits (without +91).',
             'pincode.digits' => 'Pincode must be exactly 6 digits.',
+            'otp.digits' => 'OTP must be a 6-digit code sent to the admin email.',
         ]);
 
         if ($user->id === $request->user()->id && $request->boolean('is_blocked')) {
-            return back()->withErrors(['action' => 'You cannot block your own active admin account.']);
+            return $this->errorResponse($request, 'action', 'You cannot block your own active admin account.');
+        }
+
+        // Require email OTP verification whenever changing an admin account password
+        if ($user->is_admin && ! empty($validated['password'])) {
+            $otp = trim((string) ($validated['otp'] ?? ''));
+            if ($otp === '') {
+                return $this->errorResponse($request, 'otp', 'Please enter the 6-digit OTP sent to the admin email to change an admin password.');
+            }
+
+            $otpError = OtpMailer::verifyAndConsume($user, $otp);
+            if ($otpError !== null) {
+                return $this->errorResponse($request, 'otp', $otpError);
+            }
         }
 
         $user->name = $validated['name'];
@@ -139,13 +206,22 @@ class AdminPanelController extends Controller
             $user->tokens()->delete();
         }
 
-        return redirect()->route('admin.users')->with('status', "User \"{$user->name}\" updated.");
+        $msg = "User \"{$user->name}\" updated.";
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'redirect' => route('admin.users'),
+            ]);
+        }
+
+        return redirect()->route('admin.users')->with('status', $msg);
     }
 
-    public function toggleBlockUser(Request $request, User $user): RedirectResponse
+    public function toggleBlockUser(Request $request, User $user): RedirectResponse|JsonResponse
     {
         if ($user->id === $request->user()->id || $user->is_admin) {
-            return back()->withErrors(['action' => 'Admin accounts cannot be blocked.']);
+            return $this->errorResponse($request, 'action', 'Admin accounts cannot be blocked.');
         }
 
         $user->is_blocked = ! $user->is_blocked;
@@ -156,23 +232,43 @@ class AdminPanelController extends Controller
         }
 
         $label = $user->is_blocked ? 'blocked' : 'unblocked';
+        $msg = "User \"{$user->name}\" {$label}.";
 
-        return back()->with('status', "User \"{$user->name}\" {$label}.");
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'is_blocked' => $user->is_blocked,
+                'message' => $msg,
+                'navCounts' => $this->navCounts(),
+            ]);
+        }
+
+        return back()->with('status', $msg);
     }
 
-    public function destroyUser(Request $request, User $user): RedirectResponse
+    public function destroyUser(Request $request, User $user): RedirectResponse|JsonResponse
     {
         if ($user->id === $request->user()->id) {
-            return back()->withErrors(['action' => 'You cannot delete your own active admin account.']);
+            return $this->errorResponse($request, 'action', 'You cannot delete your own active admin account.');
         }
 
         if ($user->is_admin) {
-            return back()->withErrors(['action' => 'Admin accounts cannot be deleted from this table.']);
+            return $this->errorResponse($request, 'action', 'Admin accounts cannot be deleted from this table.');
         }
 
+        $name = $user->name;
         $user->delete();
+        $msg = "User \"{$name}\" deleted.";
 
-        return back()->with('status', "User \"{$user->name}\" deleted.");
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'navCounts' => $this->navCounts(),
+            ]);
+        }
+
+        return back()->with('status', $msg);
     }
 
     public function tasks(Request $request): View
@@ -196,8 +292,8 @@ class AdminPanelController extends Controller
                 });
             })
             ->latest()
-            ->paginate(15)
-            ->withQueryString();
+            ->limit(500)
+            ->get();
 
         return view('admin.tasks', [
             'navCounts' => $this->navCounts(),
@@ -225,7 +321,7 @@ class AdminPanelController extends Controller
         ]);
     }
 
-    public function updateTask(Request $request, Task $task): RedirectResponse
+    public function updateTask(Request $request, Task $task): RedirectResponse|JsonResponse
     {
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:140'],
@@ -256,16 +352,34 @@ class AdminPanelController extends Controller
             );
 
         $task->update($validated);
+        $msg = "Task \"{$task->title}\" updated.";
 
-        return redirect()->route('admin.tasks')->with('status', "Task \"{$task->title}\" updated.");
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'redirect' => route('admin.tasks'),
+            ]);
+        }
+
+        return redirect()->route('admin.tasks')->with('status', $msg);
     }
 
-    public function destroyTask(Task $task): RedirectResponse
+    public function destroyTask(Request $request, Task $task): RedirectResponse|JsonResponse
     {
         $title = $task->title;
         $task->delete();
+        $msg = "Task \"{$title}\" deleted.";
 
-        return back()->with('status', "Task \"{$title}\" deleted.");
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'navCounts' => $this->navCounts(),
+            ]);
+        }
+
+        return back()->with('status', $msg);
     }
 
     public function offers(Request $request): View
@@ -285,8 +399,8 @@ class AdminPanelController extends Controller
                 });
             })
             ->latest()
-            ->paginate(15)
-            ->withQueryString();
+            ->limit(500)
+            ->get();
 
         return view('admin.offers', [
             'navCounts' => $this->navCounts(),
@@ -311,8 +425,8 @@ class AdminPanelController extends Controller
                 });
             })
             ->latest()
-            ->paginate(15)
-            ->withQueryString();
+            ->limit(500)
+            ->get();
 
         return view('admin.ratings', [
             'navCounts' => $this->navCounts(),
@@ -321,7 +435,7 @@ class AdminPanelController extends Controller
         ]);
     }
 
-    public function destroyRating(Rating $rating): RedirectResponse
+    public function destroyRating(Request $request, Rating $rating): RedirectResponse|JsonResponse
     {
         DB::transaction(function () use ($rating) {
             $ratee = $rating->ratee;
@@ -329,7 +443,16 @@ class AdminPanelController extends Controller
             $ratee?->refreshRatingStats();
         });
 
-        return back()->with('status', 'Rating removed and user rating average updated.');
+        $msg = 'Rating removed and user rating average updated.';
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'navCounts' => $this->navCounts(),
+            ]);
+        }
+
+        return back()->with('status', $msg);
     }
 
     public function reports(): View
@@ -337,7 +460,8 @@ class AdminPanelController extends Controller
         $reports = Report::query()
             ->with(['reporter', 'reportedUser', 'task'])
             ->latest()
-            ->paginate(15);
+            ->limit(500)
+            ->get();
 
         return view('admin.reports', [
             'navCounts' => $this->navCounts(),
@@ -345,11 +469,20 @@ class AdminPanelController extends Controller
         ]);
     }
 
-    public function reviewReport(Report $report): RedirectResponse
+    public function reviewReport(Request $request, Report $report): RedirectResponse|JsonResponse
     {
         $report->update(['status' => Report::STATUS_REVIEWED]);
+        $msg = "Report #{$report->id} marked as reviewed.";
 
-        return back()->with('status', "Report #{$report->id} marked as reviewed.");
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'navCounts' => $this->navCounts(),
+            ]);
+        }
+
+        return back()->with('status', $msg);
     }
 
     public function profile(Request $request): View
@@ -360,7 +493,28 @@ class AdminPanelController extends Controller
         ]);
     }
 
-    public function updateProfile(Request $request): RedirectResponse
+    public function sendProfileOtp(Request $request): JsonResponse
+    {
+        $admin = $request->user();
+
+        try {
+            OtpMailer::sendForUser($admin, 'HelpCircle Admin Profile Password OTP');
+        } catch (\Throwable $e) {
+            Log::error('Admin profile OTP send error: '.$e->getMessage());
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'Could not send OTP email right now. Please try again shortly.',
+            ], 502);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => "6-digit OTP sent to {$admin->email}.",
+        ]);
+    }
+
+    public function updateProfile(Request $request): RedirectResponse|JsonResponse
     {
         $admin = $request->user();
 
@@ -369,7 +523,22 @@ class AdminPanelController extends Controller
             'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')->ignore($admin->id)],
             'phone' => ['nullable', 'string', 'max:30', Rule::unique('users', 'phone')->ignore($admin->id)],
             'password' => ['nullable', 'string', 'min:6', 'confirmed'],
+            'otp' => ['nullable', 'digits:6'],
+        ], [
+            'otp.digits' => 'OTP must be a 6-digit code sent to your admin email.',
         ]);
+
+        if (! empty($validated['password'])) {
+            $otp = trim((string) ($validated['otp'] ?? ''));
+            if ($otp === '') {
+                return $this->errorResponse($request, 'otp', 'Please enter the 6-digit OTP sent to your admin email before changing your password.');
+            }
+
+            $otpError = OtpMailer::verifyAndConsume($admin, $otp);
+            if ($otpError !== null) {
+                return $this->errorResponse($request, 'otp', $otpError);
+            }
+        }
 
         $admin->name = $validated['name'];
         $admin->email = $validated['email'];
@@ -379,6 +548,28 @@ class AdminPanelController extends Controller
         }
         $admin->save();
 
-        return back()->with('status', 'Admin profile updated.');
+        $msg = 'Admin profile updated.';
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $msg,
+                'admin_name' => $admin->name,
+            ]);
+        }
+
+        return back()->with('status', $msg);
+    }
+
+    private function errorResponse(Request $request, string $field, string $message): RedirectResponse|JsonResponse
+    {
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'ok' => false,
+                'message' => $message,
+                'errors' => [$field => [$message]],
+            ], 422);
+        }
+
+        return back()->withInput()->withErrors([$field => $message]);
     }
 }

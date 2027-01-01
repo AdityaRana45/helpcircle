@@ -43,29 +43,37 @@ const CUSTOMER_TABS = [
     id: 'post',
     label: 'Post Task',
     title: 'Post a Task',
-    icon: 'add-circle-outline',
+    icon: 'add-circle',
     activeIcon: 'add-circle',
+    tint: '#10A37F',
+    bg: '#E0F5EE',
   },
   {
     id: 'myTasks',
     label: 'My Tasks',
     title: 'My Posted Tasks',
-    icon: 'clipboard-outline',
-    activeIcon: 'clipboard',
+    icon: 'briefcase',
+    activeIcon: 'briefcase',
+    tint: '#0F766E',
+    bg: '#DCEFE8',
   },
   {
     id: 'messages',
     label: 'Messages',
     title: 'Messages',
-    icon: 'chatbubbles-outline',
+    icon: 'chatbubbles',
     activeIcon: 'chatbubbles',
+    tint: '#0B7A5F',
+    bg: '#E0F5EE',
   },
   {
     id: 'profile',
     label: 'Profile',
     title: 'My Profile',
-    icon: 'person-outline',
-    activeIcon: 'person',
+    icon: 'person-circle',
+    activeIcon: 'person-circle',
+    tint: '#164E42',
+    bg: '#E4EFEA',
   },
 ];
 
@@ -74,29 +82,37 @@ const HELPER_TABS = [
     id: 'find',
     label: 'Find Tasks',
     title: 'Find Tasks',
-    icon: 'compass-outline',
+    icon: 'compass',
     activeIcon: 'compass',
+    tint: '#10A37F',
+    bg: '#E0F5EE',
   },
   {
     id: 'myRequests',
     label: 'My Requests',
     title: 'My Help Requests',
-    icon: 'hand-left-outline',
+    icon: 'hand-left',
     activeIcon: 'hand-left',
+    tint: '#0F766E',
+    bg: '#DCEFE8',
   },
   {
     id: 'messages',
     label: 'Messages',
     title: 'Messages',
-    icon: 'chatbubbles-outline',
+    icon: 'chatbubbles',
     activeIcon: 'chatbubbles',
+    tint: '#0B7A5F',
+    bg: '#E0F5EE',
   },
   {
     id: 'profile',
     label: 'Profile',
     title: 'My Profile',
-    icon: 'person-outline',
-    activeIcon: 'person',
+    icon: 'person-circle',
+    activeIcon: 'person-circle',
+    tint: '#164E42',
+    bg: '#E4EFEA',
   },
 ];
 
@@ -177,7 +193,7 @@ function HelpCircleApp() {
   }, []);
 
   const checkCustomerActivity = useCallback(async () => {
-    if (!user) return;
+    if (!user || AppState.currentState !== 'active') return;
     try {
       const [tasksRes, rawSnooze] = await Promise.all([
         api.fetchTasks({ mine: 'customer' }),
@@ -235,6 +251,13 @@ function HelpCircleApp() {
           body: `${newestOfferAlert.task.title} (${newestOfferAlert.task.offers_count} request${newestOfferAlert.task.offers_count === 1 ? '' : 's'})`,
           data: { taskId: newestOfferAlert.task.id, type: 'offer' },
         });
+      }
+
+      if (dueTaskRef.current) {
+        const currentDue = list.find((t) => t.id === dueTaskRef.current.id);
+        if (!currentDue || currentDue.status !== 'assigned') {
+          setDueTask(null);
+        }
       }
 
       if (dueTaskRef.current || chatTaskRef.current) return;
@@ -344,7 +367,7 @@ function HelpCircleApp() {
   );
 
   const pollInbox = useCallback(async () => {
-    if (!user) return;
+    if (!user || AppState.currentState !== 'active') return;
     try {
       const res = await api.inbox();
       syncInboxResponse(res);
@@ -447,9 +470,16 @@ function HelpCircleApp() {
     initNotifications();
     pollInbox();
     checkCustomerActivity();
+    const resumeSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        pollInbox();
+        checkCustomerActivity();
+      }
+    });
     const timer = setInterval(pollInbox, 7000);
     const activityTimer = setInterval(checkCustomerActivity, 10000);
     return () => {
+      resumeSub.remove();
       clearInterval(timer);
       clearInterval(activityTimer);
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
@@ -752,7 +782,7 @@ function HelpCircleApp() {
         )}
       </View>
 
-      <View style={[styles.tabBar, clayShadow(8)]}>
+      <View style={[styles.tabBar, clayShadow(12)]}>
         {tabs.map((tab) => {
           const active = tab.id === currentTab.id;
           const badge =
@@ -765,15 +795,28 @@ function HelpCircleApp() {
             <Pressable
               key={tab.id}
               onPress={() => setActiveTab(tab.id)}
-              style={[styles.tabItem, active && styles.tabItemActive]}
+              style={[
+                styles.tabItem,
+                active && [styles.tabItemActive, clayShadow(7)],
+              ]}
             >
               <View style={styles.tabIconWrap}>
-                <Ionicons
-                  name={active ? tab.activeIcon : tab.icon}
-                  size={18}
-                  color={active ? '#FFFFFF' : CLAY.textMuted}
-                  style={{ marginBottom: 2 }}
-                />
+                <View
+                  style={[
+                    styles.tabIconBubble,
+                    {
+                      backgroundColor: active
+                        ? 'rgba(255,255,255,0.22)'
+                        : tab.bg || '#E6F4EE',
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={active ? tab.activeIcon : tab.icon}
+                    size={17}
+                    color={active ? '#FFFFFF' : tab.tint || CLAY.primary}
+                  />
+                </View>
                 {badge > 0 ? (
                   <View style={styles.tabBadge}>
                     <Text style={styles.tabBadgeText}>
@@ -966,12 +1009,12 @@ const styles = StyleSheet.create({
     backgroundColor: CLAY.surface,
     marginHorizontal: 12,
     marginBottom: 10,
-    padding: 5,
-    borderRadius: 26,
+    padding: 6,
+    borderRadius: 28,
     borderTopWidth: 2,
     borderLeftWidth: 2,
-    borderBottomWidth: 4,
-    borderRightWidth: 3,
+    borderBottomWidth: 5,
+    borderRightWidth: 3.5,
     borderTopColor: '#FFFFFF',
     borderLeftColor: '#FFFFFF',
     borderBottomColor: CLAY.bevelBottom,
@@ -979,9 +1022,9 @@ const styles = StyleSheet.create({
   },
   tabItem: {
     flex: 1,
-    paddingVertical: 7,
+    paddingVertical: 6,
     paddingHorizontal: 2,
-    borderRadius: 20,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -989,11 +1032,19 @@ const styles = StyleSheet.create({
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 3,
+  },
+  tabIconBubble: {
+    width: 30,
+    height: 28,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabBadge: {
     position: 'absolute',
     top: -4,
-    right: -12,
+    right: -8,
     minWidth: 16,
     height: 16,
     borderRadius: 8,
@@ -1011,6 +1062,15 @@ const styles = StyleSheet.create({
   },
   tabItemActive: {
     backgroundColor: CLAY.primary,
+    borderTopWidth: 2,
+    borderLeftWidth: 2,
+    borderBottomWidth: 4,
+    borderRightWidth: 2,
+    borderTopColor: CLAY.primaryLight,
+    borderLeftColor: CLAY.primaryLight,
+    borderBottomColor: CLAY.primaryLip,
+    borderRightColor: CLAY.primaryLip,
+    transform: [{ translateY: -2 }],
   },
   tabLabel: {
     fontSize: 11,

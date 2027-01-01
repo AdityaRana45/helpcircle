@@ -5,11 +5,11 @@
 @section('content')
     <div class="clay-card">
         <div class="card-header">
-            <h2 class="card-title">Help Requests ({{ $offers->total() }})</h2>
+            <h2 class="card-title">Help Requests ({{ $offers->count() }})</h2>
         </div>
 
         <form method="GET" action="{{ route('admin.offers') }}" class="filter-bar">
-            <input type="text" name="search" value="{{ $search }}" placeholder="Search by helper name, task title, or note..." class="input input-search">
+            <input type="text" name="search" value="{{ $search }}" placeholder="Server filter by helper name, task title, or note..." class="input input-search">
             <select name="status" class="select">
                 <option value="all" {{ $status === 'all' ? 'selected' : '' }}>All Statuses</option>
                 <option value="pending" {{ $status === 'pending' ? 'selected' : '' }}>Pending</option>
@@ -24,7 +24,7 @@
         </form>
 
         <div class="table-wrap">
-            <table>
+            <table class="hc-datatable" data-page-length="15">
                 <thead>
                     <tr>
                         <th>ID</th>
@@ -51,27 +51,10 @@
                             <td class="muted">{{ $offer->created_at?->format('d/m/Y') }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="7" class="muted">No help requests found.</td></tr>
+                        <tr data-empty-row="1"><td colspan="7" class="muted">No help requests found.</td></tr>
                     @endforelse
                 </tbody>
             </table>
-        </div>
-
-        <div class="pagination-row">
-            <div>Showing {{ $offers->firstItem() ?? 0 }}–{{ $offers->lastItem() ?? 0 }} of {{ $offers->total() }}</div>
-            <div class="page-links">
-                @if ($offers->onFirstPage())
-                    <span class="page-btn muted">← Prev</span>
-                @else
-                    <a href="{{ $offers->previousPageUrl() }}" class="page-btn">← Prev</a>
-                @endif
-                <span class="page-btn active">{{ $offers->currentPage() }}</span>
-                @if ($offers->hasMorePages())
-                    <a href="{{ $offers->nextPageUrl() }}" class="page-btn">Next →</a>
-                @else
-                    <span class="page-btn muted">Next →</span>
-                @endif
-            </div>
         </div>
     </div>
 @endsection

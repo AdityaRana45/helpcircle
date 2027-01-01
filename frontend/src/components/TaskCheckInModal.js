@@ -38,6 +38,25 @@ export default function TaskCheckInModal({
       await api.completeTask(task.id);
       setStep('rate');
     } catch (e) {
+      // Check latest status in case the task was already completed/closed from Task Details
+      try {
+        const latestRes = await api.fetchTask(task.id);
+        const latest = latestRes?.task;
+        if (latest?.status === 'completed' && latest?.permissions?.can_rate) {
+          setStep('rate');
+          return;
+        }
+        if (
+          latest?.status === 'closed' ||
+          latest?.status === 'cancelled' ||
+          latest?.permissions?.has_rated
+        ) {
+          onDoneAndClosed?.();
+          return;
+        }
+      } catch {
+        // fall through to show original error
+      }
       setError(e.message || 'Could not mark task done.');
     } finally {
       setBusy(false);

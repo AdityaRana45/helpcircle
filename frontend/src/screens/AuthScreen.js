@@ -167,14 +167,6 @@ export default function AuthScreen({ initialMode = 'login', onBack, onSuccess })
     }
   }
 
-  function fillDemo(email) {
-    setMode('login');
-    setLoginOrEmail(email);
-    setPassword('password123');
-    setError('');
-    setNotice('');
-  }
-
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -471,27 +463,6 @@ export default function AuthScreen({ initialMode = 'login', onBack, onSuccess })
               </>
             )}
           </ClayCard>
-
-          {!isRegister && !isForgot ? (
-            <ClayCard tint={CLAY.surfaceSoft} style={styles.demoCard}>
-              <Text style={styles.demoTitle}>
-                Quick Demo Accounts (local seeded)
-              </Text>
-              <View style={styles.demoButtons}>
-                <ClayPill
-                  label="Aarav (Customer)"
-                  selected={false}
-                  onPress={() => fillDemo('aarav@helpcircle.local')}
-                />
-                <View style={{ width: 8 }} />
-                <ClayPill
-                  label="Priya (Helper)"
-                  selected={false}
-                  onPress={() => fillDemo('priya@helpcircle.local')}
-                />
-              </View>
-            </ClayCard>
-          ) : null}
         </View>
       </ScrollView>
 
@@ -635,19 +606,6 @@ const styles = StyleSheet.create({
     color: CLAY.primaryLip,
     fontSize: 13,
     fontWeight: '700',
-  },
-  demoCard: {
-    padding: 14,
-  },
-  demoTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: CLAY.textMuted,
-    marginBottom: 10,
-  },
-  demoButtons: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
   },
   switchPrompt: {
     marginTop: 14,

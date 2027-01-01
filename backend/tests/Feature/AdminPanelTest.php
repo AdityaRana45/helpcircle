@@ -2,9 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Mail\PasswordResetOtpMail;
+use App\Models\Report;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class AdminPanelTest extends TestCase
@@ -138,5 +142,117 @@ class AdminPanelTest extends TestCase
 
         $this->delete("/admin/users/{$customer->id}")->assertRedirect();
         $this->assertDatabaseMissing('users', ['id' => $customer->id]);
+    }
+
+    public function test_admin_password_change_requires_email_otp_and_ajax_dashboard_works(): void
+    {
+        Mail::fake();
+
+        $admin = User::create([
+            'name' => 'Aditya Rana',
+            'email' => 'adityaranacode@gmail.com',
+            'phone' => '9000000000',
+            'neighborhood' => 'HQ',
+            'password' => 'admin123',
+            'is_admin' => true,
+        ]);
+
+        $user = User::create([
+            'name' => 'Test Neighbor',
+            'email' => 'neighbor@example.com',
+            'phone' => '9800000099',
+            'neighborhood' => 'Indiranagar',
+            'password' => 'secret123',
+        ]);
+
+        $report = Report::create([
+            'reporter_id' => $user->id,
+            'reported_user_id' => $user->id,
+            'reason' => 'Spam',
+            'status' => Report::STATUS_PENDING,
+        ]);
+
+        // Forgot password OTP on admin login (validates admin-only & resets via OTP)
+        $this->postJson('/admin/forgot-password/send-otp', [
+            'email' => 'adityaranacode@gmail.com',
+        ])->assertOk()->assertJsonFragment(['message' => 'If that email belongs to an Admin account, a 6-digit OTP has been sent.']);
+
+        $sentOtp = null;
+        Mail::assertSent(PasswordResetOtpMail::class, function (PasswordResetOtpMail $mail) use (&$sentOtp) {
+            $sentOtp = $mail->otp;
+            return $mail->hasTo('adityaranacode@gmail.com');
+        });
+        $this->assertNotNull($sentOtp);
+
+        $this->postJson('/admin/forgot-password/reset', [
+            'email' => 'adityaranacode@gmail.com',
+            'otp' => $sentOtp,
+            'password' => 'newAdminPass1',
+            'password_confirmation' => 'newAdminPass1',
+        ])->assertOk();
+
+        $this->assertTrue(Hash::check('newAdminPass1', $admin->fresh()->password));
+
+        // Login with new password
+        $this->post('/admin/login', [
+            'email' => 'adityaranacode@gmail.com',
+            'password' => 'newAdminPass1',
+        ])->assertRedirect('/admin');
+
+        // Profile update WITHOUT password change succeeds without OTP
+        $this->putJson('/admin/profile', [
+            'name' => 'Aditya Rana',
+            'email' => 'adityaranacode@gmail.com',
+            'phone' => '9000000000',
+        ])->assertOk()->assertJsonPath('ok', true);
+
+        // Changing password via Edit User #1 or Admin Profile WITHOUT OTP fails (422)
+        $this->putJson('/admin/profile', [
+            'name' => 'Aditya Rana',
+            'email' => 'adityaranacode@gmail.com',
+            'phone' => '9000000000',
+            'password' => 'blockedNoOtp',
+            'password_confirmation' => 'blockedNoOtp',
+        ])->assertStatus(422);
+
+        $this->putJson("/admin/users/{$admin->id}", [
+            'name' => 'Aditya Rana',
+            'email' => 'adityaranacode@gmail.com',
+            'phone' => '9000000000',
+            'password' => 'blockedNoOtp',
+        ])->assertStatus(422);
+
+        // Send OTP via Edit Admin User endpoint -> then update succeeds
+        $this->postJson("/admin/users/{$admin->id}/send-otp")->assertOk()->assertJsonPath('ok', true);
+        Mail::assertSent(PasswordResetOtpMail::class, function (PasswordResetOtpMail $mail) use (&$sentOtp) {
+            $sentOtp = $mail->otp;
+            return true;
+        });
+
+        $this->putJson("/admin/users/{$admin->id}", [
+            'name' => 'Aditya Rana',
+            'email' => 'adityaranacode@gmail.com',
+            'phone' => '9000000000',
+            'password' => 'finalAdminPass2',
+            'otp' => $sentOtp,
+        ])->assertOk()->assertJsonPath('ok', true);
+
+        $this->assertTrue(Hash::check('finalAdminPass2', $admin->fresh()->password));
+
+        // AJAX dashboard stats & report review & user toggle-block
+        $this->getJson('/admin/dashboard/stats')
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('stats.pending_reports', 1);
+
+        $this->postJson("/admin/reports/{$report->id}/review")
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('navCounts.reports', 0);
+
+        $this->postJson("/admin/users/{$user->id}/toggle-block")
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('is_blocked', true);
     }
 }
