@@ -240,6 +240,66 @@ export function ClayBackButton({ onPress, label }) {
   );
 }
 
+export function MintBackdropDecor({ scale = 1 }) {
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        styles.decorWrap,
+        scale !== 1 ? { transform: [{ scale }] } : null,
+      ]}
+    >
+      <View style={styles.blobMain} />
+      <View style={styles.blobLeft} />
+      <View style={styles.blobRight} />
+      <View style={styles.blobTop} />
+
+      <Ionicons
+        name="heart"
+        size={14}
+        color="#A6DAC6"
+        style={{ position: 'absolute', top: 18, left: 26, opacity: 0.9 }}
+      />
+      <Ionicons
+        name="leaf"
+        size={28}
+        color="#B8E3D2"
+        style={{
+          position: 'absolute',
+          bottom: 14,
+          left: 6,
+          transform: [{ rotate: '-34deg' }],
+          opacity: 0.85,
+        }}
+      />
+      <Ionicons
+        name="leaf-outline"
+        size={22}
+        color="#9CD4BE"
+        style={{
+          position: 'absolute',
+          top: 14,
+          right: 14,
+          transform: [{ rotate: '28deg' }],
+          opacity: 0.9,
+        }}
+      />
+      <Ionicons
+        name="leaf"
+        size={24}
+        color="#B4E0CF"
+        style={{
+          position: 'absolute',
+          bottom: 12,
+          right: 10,
+          transform: [{ rotate: '42deg' }],
+          opacity: 0.85,
+        }}
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: CLAY.surface,
@@ -434,5 +494,51 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '800',
     color: CLAY.text,
+  },
+  decorWrap: {
+    position: 'absolute',
+    width: 310,
+    height: 224,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  blobMain: {
+    position: 'absolute',
+    width: 248,
+    height: 190,
+    borderRadius: 95,
+    backgroundColor: '#D6EFE5',
+    opacity: 0.72,
+    transform: [{ rotate: '-6deg' }],
+  },
+  blobLeft: {
+    position: 'absolute',
+    left: 22,
+    top: 38,
+    width: 118,
+    height: 118,
+    borderRadius: 60,
+    backgroundColor: '#CCEAD9',
+    opacity: 0.55,
+  },
+  blobRight: {
+    position: 'absolute',
+    right: 20,
+    bottom: 24,
+    width: 126,
+    height: 114,
+    borderRadius: 60,
+    backgroundColor: '#DDF2F8',
+    opacity: 0.68,
+  },
+  blobTop: {
+    position: 'absolute',
+    top: 6,
+    right: 54,
+    width: 112,
+    height: 82,
+    borderRadius: 48,
+    backgroundColor: '#D3EDE3',
+    opacity: 0.65,
   },
 });

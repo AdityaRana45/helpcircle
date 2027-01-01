@@ -18,6 +18,7 @@ export default function ChatScreen({ task, currentUser, onBack }) {
   const [body, setBody] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
   const scrollRef = useRef(null);
   const lastIdRef = useRef(null);
 
@@ -25,6 +26,7 @@ export default function ChatScreen({ task, currentUser, onBack }) {
     task.permissions?.is_customer ? task.selected_helper : task.customer;
 
   const loadInitial = useCallback(async () => {
+    setError('');
     try {
       const res = await api.fetchMessages(task.id);
       const list = res.messages || [];
@@ -32,8 +34,8 @@ export default function ChatScreen({ task, currentUser, onBack }) {
       if (list.length > 0) {
         lastIdRef.current = list[list.length - 1].id;
       }
-    } catch {
-      // handled silently
+    } catch (e) {
+      setError(e.message || 'Could not load messages.');
     } finally {
       setLoading(false);
     }
@@ -74,6 +76,7 @@ export default function ChatScreen({ task, currentUser, onBack }) {
     const trimmed = body.trim();
     if (!trimmed || sending) return;
     setSending(true);
+    setError('');
     try {
       const res = await api.sendMessage(task.id, trimmed);
       setBody('');
@@ -85,6 +88,8 @@ export default function ChatScreen({ task, currentUser, onBack }) {
           return next;
         });
       }
+    } catch (e) {
+      setError(e.message || 'Failed to send message.');
     } finally {
       setSending(false);
     }
@@ -93,7 +98,7 @@ export default function ChatScreen({ task, currentUser, onBack }) {
   return (
     <KeyboardAvoidingView
       style={styles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={[styles.header, clayShadow(5)]}>
         <ClayBackButton onPress={onBack} />
@@ -106,6 +111,12 @@ export default function ChatScreen({ task, currentUser, onBack }) {
           </Text>
         </View>
       </View>
+
+      {error ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorBannerText}>{error}</Text>
+        </View>
+      ) : null}
 
       {loading ? (
         <View style={styles.center}>
@@ -203,6 +214,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  errorBanner: {
+    marginHorizontal: 14,
+    marginTop: 10,
+    backgroundColor: '#FEE2E2',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  errorBannerText: {
+    color: CLAY.danger,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
   messagesWrap: {
     flex: 1,
   },
@@ -257,12 +281,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: CLAY.surface,
+    marginHorizontal: 12,
+    marginBottom: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderRadius: 24,
     borderTopWidth: 2,
+    borderLeftWidth: 2,
+    borderBottomWidth: 4,
+    borderRightWidth: 3,
     borderTopColor: '#FFFFFF',
+    borderLeftColor: '#FFFFFF',
+    borderBottomColor: CLAY.bevelBottom,
+    borderRightColor: CLAY.bevelRight,
   },
   input: {
     flex: 1,

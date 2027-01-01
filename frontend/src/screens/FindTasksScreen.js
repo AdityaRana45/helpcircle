@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -16,6 +16,7 @@ import {
   ClayInput,
   ClayPill,
 } from '../components/ClayUI';
+import NearbyTasksMapCard from '../components/NearbyTasksMapCard';
 import { CURRENCY_SYMBOL } from '../config/api';
 import { getCategoryImage } from '../config/categories';
 import { api } from '../services/apiClient';
@@ -46,10 +47,25 @@ export default function FindTasksScreen({ onOpenTask }) {
   const [coords, setCoords] = useState(null);
   const [gpsStatus, setGpsStatus] = useState('');
   const [search, setSearch] = useState('');
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [tasks, setTasks] = useState(() => {
+    const cached = api.getCachedTasks({ status: 'open', category: 'All' });
+    return cached?.tasks || [];
+  });
+  const [loading, setLoading] = useState(() => {
+    const cached = api.getCachedTasks({ status: 'open', category: 'All' });
+    return !cached?.tasks;
+  });
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 320);
+    return () => clearTimeout(t);
+  }, [search]);
 
   const ensureCoords = useCallback(async () => {
     if (coords) return coords;
@@ -66,57 +82,57 @@ export default function FindTasksScreen({ onOpenTask }) {
   }, [coords]);
 
   const loadTasks = useCallback(
-    async (silent = false, overrideCoords = null) => {
-      if (!silent) setLoading(true);
+    async (silent = false, overrideSearch = null) => {
+      const filterObj =
+        DISTANCE_FILTERS.find((d) => d.id === distanceFilter) ||
+        DISTANCE_FILTERS[0];
+      const activeSearch =
+        overrideSearch !== null ? overrideSearch : debouncedSearch;
+      const params = {
+        status: 'open',
+        category: selectedCategory,
+        search: activeSearch,
+        lat: coords?.latitude,
+        lng: coords?.longitude,
+        radius_km: coords ? filterObj.radius : null,
+        sort: coords ? filterObj.sort : null,
+      };
+
+      const cached = api.getCachedTasks(params);
+      if (cached?.tasks) {
+        setTasks(cached.tasks);
+        setLoading(false);
+      } else if (!silent) {
+        setLoading((prev) => prev && tasks.length === 0);
+      }
+
+      const seq = ++requestSeqRef.current;
       setError('');
       try {
-        const filterObj =
-          DISTANCE_FILTERS.find((d) => d.id === distanceFilter) ||
-          DISTANCE_FILTERS[0];
-        const activeCoords = overrideCoords || coords;
-
-        const res = await api.fetchTasks({
-          status: 'open',
-          category: selectedCategory,
-          search,
-          lat: activeCoords?.latitude,
-          lng: activeCoords?.longitude,
-          radius_km: activeCoords ? filterObj.radius : null,
-          sort: activeCoords ? filterObj.sort : null,
-        });
+        const res = await api.fetchTasks(params);
+        if (seq !== requestSeqRef.current) return;
         setTasks(res.tasks || []);
       } catch (e) {
+        if (seq !== requestSeqRef.current) return;
         setError(e.message || 'Could not load tasks');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [selectedCategory, search, distanceFilter, coords]
+    [selectedCategory, debouncedSearch, distanceFilter, coords, tasks.length]
   );
 
   useEffect(() => {
-    api
-      .categories()
-      .then((res) => {
-        if (Array.isArray(res.categories)) {
-          setCategories(['All', ...res.categories]);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    loadTasks();
-  }, [loadTasks]);
+    loadTasks(false);
+  }, [selectedCategory, debouncedSearch, distanceFilter, coords]);
 
   async function handleSelectDistance(filterId) {
     setDistanceFilter(filterId);
     if (filterId !== 'all' && !coords) {
-      const detected = await ensureCoords();
-      if (detected) {
-        loadTasks(false, detected);
-      }
+      await ensureCoords();
     }
   }
 
@@ -127,7 +143,10 @@ export default function FindTasksScreen({ onOpenTask }) {
           placeholder="Search tasks (e.g., grocery, parcel, moving)"
           value={search}
           onChangeText={setSearch}
-          onSubmitEditing={() => loadTasks()}
+          onSubmitEditing={() => {
+            setDebouncedSearch(search);
+            loadTasks(false, search);
+          }}
           returnKeyType="search"
           style={{ marginBottom: 8 }}
         />
@@ -166,9 +185,8 @@ export default function FindTasksScreen({ onOpenTask }) {
           <ClayPill
             label={coords ? '📍 GPS On' : '📍 Detect GPS'}
             selected={Boolean(coords)}
-            onPress={async () => {
-              const detected = await ensureCoords();
-              if (detected) loadTasks(false, detected);
+            onPress={() => {
+              ensureCoords();
             }}
           />
         </ScrollView>
@@ -211,60 +229,79 @@ export default function FindTasksScreen({ onOpenTask }) {
               </Text>
             </ClayCard>
           ) : (
-            tasks.map((task) => {
-              const price = task.agreed_amount ?? task.budget;
-              return (
-                <Pressable
-                  key={task.id}
-                  onPress={() => onOpenTask(task.id)}
-                  style={({ pressed }) => [
-                    styles.cardWrap,
-                    pressed && { transform: [{ scale: 0.99 }] },
-                  ]}
-                >
-                  <ClayCard>
-                    <View style={styles.cardTop}>
-                      <View style={styles.badgeGroup}>
-                        <Image
-                          source={getCategoryImage(task.category)}
-                          style={styles.cardCatIcon}
-                          resizeMode="cover"
-                        />
-                        <ClayBadge
-                          label={task.category}
-                          bg="#E0F5EE"
-                          color={CLAY.primaryLip}
-                        />
-                        <View style={{ width: 6 }} />
-                        <ClayBadge status={task.status} />
+            <>
+              <NearbyTasksMapCard
+                tasks={tasks}
+                coords={coords}
+                subtitle={
+                  DISTANCE_FILTERS.find((d) => d.id === distanceFilter)?.label ||
+                  'nearby'
+                }
+                onOpenTask={onOpenTask}
+              />
+
+              {tasks.map((task) => {
+                const price = task.agreed_amount ?? task.budget;
+                return (
+                  <Pressable
+                    key={task.id}
+                    onPress={() => onOpenTask(task.id)}
+                    style={({ pressed }) => [
+                      styles.cardWrap,
+                      pressed && { transform: [{ scale: 0.99 }] },
+                    ]}
+                  >
+                    <ClayCard>
+                      <View style={styles.cardTop}>
+                        <View style={styles.badgeGroup}>
+                          <Image
+                            source={getCategoryImage(task.category)}
+                            style={styles.cardCatIcon}
+                            resizeMode="cover"
+                          />
+                          <ClayBadge
+                            label={task.category}
+                            bg="#E0F5EE"
+                            color={CLAY.primaryLip}
+                          />
+                          <View style={{ width: 6 }} />
+                          <ClayBadge status={task.status} />
+                        </View>
+                        <Text style={styles.price}>
+                          {CURRENCY_SYMBOL}
+                          {Number(price).toFixed(0)}
+                        </Text>
                       </View>
-                      <Text style={styles.price}>
-                        {CURRENCY_SYMBOL}
-                        {Number(price).toFixed(0)}
+
+                      <Text style={styles.taskTitle}>{task.title}</Text>
+                      <Text style={styles.taskDesc} numberOfLines={2}>
+                        {task.description}
                       </Text>
-                    </View>
 
-                    <Text style={styles.taskTitle}>{task.title}</Text>
-                    <Text style={styles.taskDesc} numberOfLines={2}>
-                      {task.description}
-                    </Text>
-
-                    <View style={styles.metaRow}>
                       <Text style={styles.metaText} numberOfLines={1}>
-                        📍 {task.location_name}
+                        Posted by {task.customer?.name || 'Neighbour'} •{' '}
+                        {task.location_name}
                         {task.distance_km != null
                           ? ` • ${task.distance_km.toFixed(1)} km away`
                           : ''}
                       </Text>
-                      <Text style={styles.offerCount}>
-                        {task.offers_count} request
-                        {task.offers_count === 1 ? '' : 's'}
-                      </Text>
-                    </View>
-                  </ClayCard>
-                </Pressable>
-              );
-            })
+
+                      <View style={styles.cardFooter}>
+                        <View style={styles.requestChip}>
+                          <Text style={styles.requestChipText}>
+                            Send Help Request
+                          </Text>
+                        </View>
+                        <Text style={styles.offerCount}>
+                          {task.offers_count} request
+                          {task.offers_count === 1 ? '' : 's'}
+                        </Text>
+                      </View>
+                    </ClayCard>
+                  </Pressable>
+                );
+              })}
+            </>
           )}
         </ScrollView>
       )}
@@ -340,17 +377,27 @@ const styles = StyleSheet.create({
     color: CLAY.textMuted,
     marginBottom: 12,
   },
-  metaRow: {
+  metaText: {
+    fontSize: 12,
+    color: CLAY.textMuted,
+    fontWeight: '600',
+    marginBottom: 10,
+  },
+  cardFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  metaText: {
-    flex: 1,
+  requestChip: {
+    backgroundColor: '#E0F5EE',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 14,
+  },
+  requestChipText: {
     fontSize: 12.5,
-    color: CLAY.textMuted,
-    fontWeight: '600',
-    marginRight: 8,
+    fontWeight: '800',
+    color: CLAY.primaryLip,
   },
   offerCount: {
     fontSize: 12.5,

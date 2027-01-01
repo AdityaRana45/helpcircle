@@ -25,13 +25,16 @@ import { api } from '../services/apiClient';
 import { CLAY } from '../theme/clay';
 
 export default function TaskDetailScreen({ taskId, onBack, onOpenChat }) {
-  const [task, setTask] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [task, setTask] = useState(() => api.getCachedTask(taskId)?.task || null);
+  const [loading, setLoading] = useState(() => !api.getCachedTask(taskId)?.task);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [offerAmount, setOfferAmount] = useState('');
+  const [offerAmount, setOfferAmount] = useState(() => {
+    const cachedTask = api.getCachedTask(taskId)?.task;
+    return cachedTask?.budget ? String(Math.round(cachedTask.budget)) : '';
+  });
   const [offerMessage, setOfferMessage] = useState('');
   const [stars, setStars] = useState(5);
   const [ratingComment, setRatingComment] = useState('');
@@ -39,21 +42,30 @@ export default function TaskDetailScreen({ taskId, onBack, onOpenChat }) {
   const [reportReason, setReportReason] = useState('Spam or Fake Task');
   const [reportDetails, setReportDetails] = useState('');
 
-  const loadTask = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await api.fetchTask(taskId);
-      setTask(res.task);
-      setOfferAmount((prev) =>
-        prev ? prev : String(Math.round(res.task?.budget || 0))
-      );
-    } catch (e) {
-      setError(e.message || 'Could not load task');
-    } finally {
-      setLoading(false);
-    }
-  }, [taskId]);
+  const loadTask = useCallback(
+    async (silent = false) => {
+      const cached = api.getCachedTask(taskId)?.task;
+      if (cached && !silent) {
+        setTask(cached);
+        setLoading(false);
+      } else if (!cached && !silent) {
+        setLoading(true);
+      }
+      setError('');
+      try {
+        const res = await api.fetchTask(taskId);
+        setTask(res.task);
+        setOfferAmount((prev) =>
+          prev ? prev : String(Math.round(res.task?.budget || 0))
+        );
+      } catch (e) {
+        setError(e.message || 'Could not load task');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [taskId]
+  );
 
   useEffect(() => {
     loadTask();
@@ -66,7 +78,7 @@ export default function TaskDetailScreen({ taskId, onBack, onOpenChat }) {
     try {
       await fn();
       if (msg) setNotice(msg);
-      await loadTask();
+      await loadTask(true);
     } catch (e) {
       setError(e.message || 'Action failed');
     } finally {

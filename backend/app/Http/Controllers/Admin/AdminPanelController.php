@@ -8,6 +8,7 @@ use App\Models\Rating;
 use App\Models\Report;
 use App\Models\Task;
 use App\Models\User;
+use App\Support\HelpCircleFormatter;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -70,11 +71,12 @@ class AdminPanelController extends Controller
             ->when($status === 'blocked', fn ($q) => $q->where('is_blocked', true))
             ->when($status === 'active', fn ($q) => $q->where('is_blocked', false))
             ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('name', 'like', "%{$search}%")
-                        ->orWhere('email', 'like', "%{$search}%")
-                        ->orWhere('phone', 'like', "%{$search}%")
-                        ->orWhere('neighborhood', 'like', "%{$search}%");
+                $like = HelpCircleFormatter::likeOperator();
+                $query->where(function ($q) use ($search, $like) {
+                    $q->where('name', $like, "%{$search}%")
+                        ->orWhere('email', $like, "%{$search}%")
+                        ->orWhere('phone', $like, "%{$search}%")
+                        ->orWhere('neighborhood', $like, "%{$search}%");
                 });
             })
             ->latest()
@@ -185,11 +187,12 @@ class AdminPanelController extends Controller
             ->when($status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($category !== 'all', fn ($q) => $q->where('category', $category))
             ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('title', 'like', "%{$search}%")
-                        ->orWhere('location_name', 'like', "%{$search}%")
-                        ->orWhere('address', 'like', "%{$search}%")
-                        ->orWhereHas('customer', fn ($cq) => $cq->where('name', 'like', "%{$search}%"));
+                $like = HelpCircleFormatter::likeOperator();
+                $query->where(function ($q) use ($search, $like) {
+                    $q->where('title', $like, "%{$search}%")
+                        ->orWhere('location_name', $like, "%{$search}%")
+                        ->orWhere('address', $like, "%{$search}%")
+                        ->orWhereHas('customer', fn ($cq) => $cq->where('name', $like, "%{$search}%"));
                 });
             })
             ->latest()
@@ -274,10 +277,11 @@ class AdminPanelController extends Controller
             ->with(['task.customer', 'helper'])
             ->when($status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('message', 'like', "%{$search}%")
-                        ->orWhereHas('helper', fn ($hq) => $hq->where('name', 'like', "%{$search}%"))
-                        ->orWhereHas('task', fn ($tq) => $tq->where('title', 'like', "%{$search}%"));
+                $like = HelpCircleFormatter::likeOperator();
+                $query->where(function ($q) use ($search, $like) {
+                    $q->where('message', $like, "%{$search}%")
+                        ->orWhereHas('helper', fn ($hq) => $hq->where('name', $like, "%{$search}%"))
+                        ->orWhereHas('task', fn ($tq) => $tq->where('title', $like, "%{$search}%"));
                 });
             })
             ->latest()
@@ -299,10 +303,11 @@ class AdminPanelController extends Controller
         $ratings = Rating::query()
             ->with(['task', 'rater', 'ratee'])
             ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($q) use ($search) {
-                    $q->where('comment', 'like', "%{$search}%")
-                        ->orWhereHas('rater', fn ($rq) => $rq->where('name', 'like', "%{$search}%"))
-                        ->orWhereHas('ratee', fn ($rq) => $rq->where('name', 'like', "%{$search}%"));
+                $like = HelpCircleFormatter::likeOperator();
+                $query->where(function ($q) use ($search, $like) {
+                    $q->where('comment', $like, "%{$search}%")
+                        ->orWhereHas('rater', fn ($rq) => $rq->where('name', $like, "%{$search}%"))
+                        ->orWhereHas('ratee', fn ($rq) => $rq->where('name', $like, "%{$search}%"));
                 });
             })
             ->latest()

@@ -1,5 +1,14 @@
 import * as Location from 'expo-location';
 
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Location request timed out')), ms)
+    ),
+  ]);
+}
+
 export async function getCurrentLocation({ withAddress = false } = {}) {
   try {
     const servicesEnabled = await Location.hasServicesEnabledAsync();
@@ -18,13 +27,23 @@ export async function getCurrentLocation({ withAddress = false } = {}) {
       };
     }
 
-    let pos = null;
-    try {
-      pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Low,
-      });
-    } catch {
-      pos = await Location.getLastKnownPositionAsync();
+    // Check recent cached GPS first (<50ms) so filters & autofill feel instant
+    let pos = await Location.getLastKnownPositionAsync({
+      maxAge: 180000,
+      requiredAccuracy: 1000,
+    }).catch(() => null);
+
+    if (!pos?.coords) {
+      try {
+        pos = await withTimeout(
+          Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          }),
+          6500
+        );
+      } catch {
+        pos = await Location.getLastKnownPositionAsync().catch(() => null);
+      }
     }
 
     if (!pos?.coords) {
@@ -44,7 +63,10 @@ export async function getCurrentLocation({ withAddress = false } = {}) {
     let street = '';
     if (withAddress) {
       try {
-        const places = await Location.reverseGeocodeAsync(coords);
+        const places = await withTimeout(
+          Location.reverseGeocodeAsync(coords),
+          4000
+        );
         if (places && places.length > 0) {
           const p = places[0];
           area = p.district || p.subregion || p.city || '';

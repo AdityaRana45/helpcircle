@@ -7,9 +7,14 @@ use App\Models\Offer;
 use App\Models\Rating;
 use App\Models\Task;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 class HelpCircleFormatter
 {
+    public static function likeOperator(): string
+    {
+        return DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+    }
     public static function user(User $user, bool $includePrivate = false, bool $includePhone = false): array
     {
         $data = [

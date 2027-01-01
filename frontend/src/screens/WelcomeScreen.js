@@ -11,7 +11,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { ClayButton, ClayCard } from '../components/ClayUI';
+import {
+  ClayButton,
+  ClayCard,
+  MintBackdropDecor,
+} from '../components/ClayUI';
 import { CLAY, clayShadow } from '../theme/clay';
 
 const HERO_IMAGES = [
@@ -201,6 +205,7 @@ export default function WelcomeScreen({ onCreateAccount, onLogin }) {
     >
       <View style={styles.container}>
         <View style={styles.deckStage} {...panResponder.panHandlers}>
+          <MintBackdropDecor scale={1} />
           {HERO_IMAGES.map((imgSource, idx) => {
             const slot = (idx - activeIndex + HERO_IMAGES.length) % HERO_IMAGES.length;
             const isFront = slot === 0;

@@ -1,21 +1,29 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  AppState,
+  Image,
   Platform,
   Pressable,
-  SafeAreaView,
   StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import {
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
+import { MintBackdropDecor } from './src/components/ClayUI';
 import ActivityScreen from './src/screens/ActivityScreen';
 import AuthScreen from './src/screens/AuthScreen';
 import ChatScreen from './src/screens/ChatScreen';
 import FindTasksScreen from './src/screens/FindTasksScreen';
+import MessagesScreen from './src/screens/MessagesScreen';
 import PostTaskScreen from './src/screens/PostTaskScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import TaskDetailScreen from './src/screens/TaskDetailScreen';
@@ -42,6 +50,13 @@ const CUSTOMER_TABS = [
     activeIcon: 'clipboard',
   },
   {
+    id: 'messages',
+    label: 'Messages',
+    title: 'Messages',
+    icon: 'chatbubbles-outline',
+    activeIcon: 'chatbubbles',
+  },
+  {
     id: 'profile',
     label: 'Profile',
     title: 'My Profile',
@@ -66,6 +81,13 @@ const HELPER_TABS = [
     activeIcon: 'hand-left',
   },
   {
+    id: 'messages',
+    label: 'Messages',
+    title: 'Messages',
+    icon: 'chatbubbles-outline',
+    activeIcon: 'chatbubbles',
+  },
+  {
     id: 'profile',
     label: 'Profile',
     title: 'My Profile',
@@ -75,13 +97,104 @@ const HELPER_TABS = [
 ];
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <HelpCircleApp />
+    </SafeAreaProvider>
+  );
+}
+
+function HelpCircleApp() {
+  const insets = useSafeAreaInsets();
+  const topInset =
+    insets.top > 0
+      ? insets.top
+      : Platform.OS === 'android'
+        ? RNStatusBar.currentHeight || 28
+        : 0;
+  const bottomInset =
+    insets.bottom > 0 ? insets.bottom : Platform.OS === 'android' ? 12 : 0;
+  const rootStyle = [
+    styles.root,
+    { paddingTop: topInset, paddingBottom: bottomInset },
+  ];
+
   const [booting, setBooting] = useState(true);
+  const [showSplash, setShowSplash] = useState(true);
+  const splashScale = useRef(new Animated.Value(0.86)).current;
+  const splashOpacity = useRef(new Animated.Value(0)).current;
   const [user, setUser] = useState(null);
   const [authRoute, setAuthRoute] = useState('welcome'); // 'welcome' | 'login' | 'register'
   const [roleMode, setRoleMode] = useState('customer'); // 'customer' | 'helper'
   const [activeTab, setActiveTab] = useState('post');
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [chatTask, setChatTask] = useState(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [inboxConversations, setInboxConversations] = useState(null);
+  const [msgBanner, setMsgBanner] = useState(null);
+  const lastNotifiedMsgIdRef = useRef(0);
+  const inboxInitializedRef = useRef(false);
+  const bannerTimerRef = useRef(null);
+  const chatTaskRef = useRef(null);
+  chatTaskRef.current = chatTask;
+
+  const syncInboxResponse = useCallback(
+    (res) => {
+      if (!res) return;
+      setUnreadCount(Number(res.total_unread || 0));
+      const convs = res.conversations || [];
+      setInboxConversations(convs);
+
+      let highestMsgId = lastNotifiedMsgIdRef.current;
+      let newestAlert = null;
+
+      convs.forEach((item) => {
+        const latest = item.latest_message;
+        if (!latest?.id) return;
+        if (latest.id > highestMsgId) {
+          highestMsgId = latest.id;
+        }
+        if (
+          inboxInitializedRef.current &&
+          Number(item.unread_count || 0) > 0 &&
+          latest.sender_id !== user?.id &&
+          chatTaskRef.current?.id !== item.task?.id &&
+          latest.id > lastNotifiedMsgIdRef.current
+        ) {
+          if (!newestAlert || latest.id > newestAlert.msgId) {
+            newestAlert = {
+              msgId: latest.id,
+              task: item.task,
+              senderName: latest.sender_name || 'New Message',
+              preview: latest.body,
+            };
+          }
+        }
+      });
+
+      lastNotifiedMsgIdRef.current = highestMsgId;
+      inboxInitializedRef.current = true;
+
+      if (newestAlert) {
+        setMsgBanner(newestAlert);
+        if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = setTimeout(() => {
+          setMsgBanner(null);
+        }, 5500);
+      }
+    },
+    [user?.id]
+  );
+
+  const pollInbox = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await api.inbox();
+      syncInboxResponse(res);
+    } catch {
+      // silent background check
+    }
+  }, [user, syncInboxResponse]);
 
   useEffect(() => {
     setBlockedHandler(() => {
@@ -93,7 +206,35 @@ export default function App() {
       setAuthRoute('login');
     });
 
+    // Wake Render backend immediately in the background as soon as the app opens
+    api.warmUp();
+
+    Animated.parallel([
+      Animated.spring(splashScale, {
+        toValue: 1,
+        friction: 6,
+        tension: 60,
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+      Animated.timing(splashOpacity, {
+        toValue: 1,
+        duration: 380,
+        useNativeDriver: Platform.OS !== 'web',
+      }),
+    ]).start();
+
+    const splashTimer = setTimeout(() => {
+      setShowSplash(false);
+    }, 1150);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        api.warmUp();
+      }
+    });
+
     async function restore() {
+      let showedCachedUser = false;
       try {
         const [savedToken, savedUser] = await Promise.all([
           AsyncStorage.getItem(TOKEN_KEY),
@@ -103,6 +244,8 @@ export default function App() {
           setApiToken(savedToken);
           if (savedUser) {
             setUser(JSON.parse(savedUser));
+            setBooting(false);
+            showedCachedUser = true;
           }
           try {
             const meRes = await api.me();
@@ -119,14 +262,40 @@ export default function App() {
           }
         }
       } finally {
-        setBooting(false);
+        if (!showedCachedUser) {
+          setBooting(false);
+        }
       }
     }
     restore();
+
+    return () => {
+      clearTimeout(splashTimer);
+      appStateSub.remove();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadCount(0);
+      setMsgBanner(null);
+      inboxInitializedRef.current = false;
+      lastNotifiedMsgIdRef.current = 0;
+      return;
+    }
+    pollInbox();
+    const timer = setInterval(pollInbox, 7000);
+    return () => {
+      clearInterval(timer);
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    };
+  }, [user, pollInbox]);
 
   function switchRoleMode(nextMode) {
     setRoleMode(nextMode);
+    if (activeTab === 'messages' || activeTab === 'profile') {
+      return;
+    }
     if (nextMode === 'customer') {
       setActiveTab('post');
     } else {
@@ -161,18 +330,51 @@ export default function App() {
     setAuthRoute('welcome');
   }
 
-  if (booting) {
+  if (booting || showSplash) {
     return (
-      <SafeAreaView style={styles.boot}>
+      <View
+        style={[
+          styles.boot,
+          { paddingTop: topInset, paddingBottom: bottomInset },
+        ]}
+      >
         <StatusBar style="dark" />
-        <ActivityIndicator size="large" color={CLAY.primary} />
-      </SafeAreaView>
+        <Animated.View
+          style={[
+            styles.splashCard,
+            {
+              opacity: splashOpacity,
+              transform: [{ scale: splashScale }],
+            },
+          ]}
+        >
+          <View style={styles.splashHeroStage}>
+            <MintBackdropDecor scale={0.86} />
+            <View style={[styles.splashIconWrap, clayShadow(12)]}>
+              <Image
+                source={require('./assets/icon.png')}
+                style={styles.splashIcon}
+                resizeMode="cover"
+              />
+            </View>
+          </View>
+          <Text style={styles.splashTitle}>HelpCircle</Text>
+          <Text style={styles.splashSubtitle}>
+            Help Neighbours. Earn Together.
+          </Text>
+        </Animated.View>
+        <ActivityIndicator
+          size="small"
+          color={CLAY.primary}
+          style={styles.splashLoader}
+        />
+      </View>
     );
   }
 
   if (!user) {
     return (
-      <SafeAreaView style={styles.root}>
+      <View style={rootStyle}>
         <StatusBar style="dark" />
         {authRoute === 'welcome' ? (
           <WelcomeScreen
@@ -186,33 +388,39 @@ export default function App() {
             onSuccess={handleAuthSuccess}
           />
         )}
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (chatTask) {
     return (
-      <SafeAreaView style={styles.root}>
+      <View style={rootStyle}>
         <StatusBar style="dark" />
         <ChatScreen
           task={chatTask}
           currentUser={user}
-          onBack={() => setChatTask(null)}
+          onBack={() => {
+            setChatTask(null);
+            pollInbox();
+          }}
         />
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (selectedTaskId) {
     return (
-      <SafeAreaView style={styles.root}>
+      <View style={rootStyle}>
         <StatusBar style="dark" />
         <TaskDetailScreen
           taskId={selectedTaskId}
           onBack={() => setSelectedTaskId(null)}
-          onOpenChat={(task) => setChatTask(task)}
+          onOpenChat={(task) => {
+            setMsgBanner(null);
+            setChatTask(task);
+          }}
         />
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -220,8 +428,41 @@ export default function App() {
   const currentTab = tabs.find((t) => t.id === activeTab) || tabs[0];
 
   return (
-    <SafeAreaView style={styles.root}>
+    <View style={rootStyle}>
       <StatusBar style="dark" />
+      {msgBanner ? (
+        <View style={[styles.msgPopupWrap, { top: topInset + 8 }]}>
+          <Pressable
+            onPress={() => {
+              const targetTask = msgBanner.task;
+              setMsgBanner(null);
+              if (targetTask) setChatTask(targetTask);
+            }}
+            style={[styles.msgPopupCard, clayShadow(10)]}
+          >
+            <View style={styles.msgPopupIcon}>
+              <Ionicons name="chatbubble-ellipses" size={18} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1, marginHorizontal: 10 }}>
+              <Text style={styles.msgPopupTitle} numberOfLines={1}>
+                {msgBanner.senderName} • {msgBanner.task?.title}
+              </Text>
+              <Text style={styles.msgPopupBody} numberOfLines={1}>
+                {msgBanner.preview}
+              </Text>
+            </View>
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation?.();
+                setMsgBanner(null);
+              }}
+              style={styles.msgPopupClose}
+            >
+              <Ionicons name="close" size={14} color="#FFFFFF" />
+            </Pressable>
+          </Pressable>
+        </View>
+      ) : null}
       <View style={[styles.appHeader, clayShadow(5)]}>
         <View style={styles.headerTopRow}>
           <Text style={styles.appHeaderTitle}>{currentTab.title}</Text>
@@ -280,6 +521,7 @@ export default function App() {
           <ActivityScreen
             mode="customer"
             onOpenTask={(id) => setSelectedTaskId(id)}
+            onOpenChat={(task) => setChatTask(task)}
           />
         ) : currentTab.id === 'find' ? (
           <FindTasksScreen onOpenTask={(id) => setSelectedTaskId(id)} />
@@ -287,6 +529,17 @@ export default function App() {
           <ActivityScreen
             mode="helper"
             onOpenTask={(id) => setSelectedTaskId(id)}
+            onOpenChat={(task) => setChatTask(task)}
+          />
+        ) : currentTab.id === 'messages' ? (
+          <MessagesScreen
+            currentUser={user}
+            externalConversations={inboxConversations}
+            onOpenChat={(task) => {
+              setMsgBanner(null);
+              setChatTask(task);
+            }}
+            onInboxSynced={syncInboxResponse}
           />
         ) : (
           <ProfileScreen
@@ -301,19 +554,30 @@ export default function App() {
       <View style={[styles.tabBar, clayShadow(8)]}>
         {tabs.map((tab) => {
           const active = tab.id === currentTab.id;
+          const badge = tab.id === 'messages' ? unreadCount : 0;
           return (
             <Pressable
               key={tab.id}
               onPress={() => setActiveTab(tab.id)}
               style={[styles.tabItem, active && styles.tabItemActive]}
             >
-              <Ionicons
-                name={active ? tab.activeIcon : tab.icon}
-                size={18}
-                color={active ? '#FFFFFF' : CLAY.textMuted}
-                style={{ marginBottom: 2 }}
-              />
+              <View style={styles.tabIconWrap}>
+                <Ionicons
+                  name={active ? tab.activeIcon : tab.icon}
+                  size={18}
+                  color={active ? '#FFFFFF' : CLAY.textMuted}
+                  style={{ marginBottom: 2 }}
+                />
+                {badge > 0 ? (
+                  <View style={styles.tabBadge}>
+                    <Text style={styles.tabBadgeText}>
+                      {badge > 9 ? '9+' : badge}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
               <Text
+                numberOfLines={1}
                 style={[styles.tabLabel, active && styles.tabLabelActive]}
               >
                 {tab.label}
@@ -322,7 +586,7 @@ export default function App() {
           );
         })}
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -330,14 +594,52 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: CLAY.bg,
-    paddingTop:
-      Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) + 4 : 0,
   },
   boot: {
     flex: 1,
     backgroundColor: CLAY.bg,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  splashCard: {
+    alignItems: 'center',
+  },
+  splashHeroStage: {
+    width: 260,
+    height: 184,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  splashIconWrap: {
+    width: 118,
+    height: 118,
+    borderRadius: 32,
+    overflow: 'hidden',
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
+    backgroundColor: '#1EAA87',
+  },
+  splashIcon: {
+    width: '100%',
+    height: '100%',
+  },
+  splashTitle: {
+    fontSize: 32,
+    fontWeight: '900',
+    color: CLAY.text,
+    letterSpacing: -0.6,
+  },
+  splashSubtitle: {
+    marginTop: 6,
+    fontSize: 14,
+    fontWeight: '700',
+    color: CLAY.textMuted,
+  },
+  splashLoader: {
+    position: 'absolute',
+    bottom: 48,
   },
   appHeader: {
     backgroundColor: CLAY.surface,
@@ -403,9 +705,9 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row',
     backgroundColor: CLAY.surface,
-    marginHorizontal: 14,
-    marginBottom: 12,
-    padding: 6,
+    marginHorizontal: 12,
+    marginBottom: 10,
+    padding: 5,
     borderRadius: 26,
     borderTopWidth: 2,
     borderLeftWidth: 2,
@@ -418,21 +720,89 @@ const styles = StyleSheet.create({
   },
   tabItem: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 2,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  tabIconWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -12,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  tabBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontWeight: '900',
   },
   tabItemActive: {
     backgroundColor: CLAY.primary,
   },
   tabLabel: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     color: CLAY.textMuted,
   },
   tabLabelActive: {
     color: '#FFFFFF',
     fontWeight: '800',
+  },
+  msgPopupWrap: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 100,
+  },
+  msgPopupCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 2,
+    borderColor: '#D6EFE5',
+  },
+  msgPopupIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 14,
+    backgroundColor: CLAY.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  msgPopupTitle: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: CLAY.text,
+  },
+  msgPopupBody: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: CLAY.textMuted,
+    marginTop: 1,
+  },
+  msgPopupClose: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

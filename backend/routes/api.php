@@ -42,6 +42,7 @@ Route::middleware(['auth:sanctum', 'not_blocked'])->group(function () {
     Route::post('/offers/{offer}/decline', [OfferController::class, 'decline']);
     Route::post('/offers/{offer}/withdraw', [OfferController::class, 'withdraw']);
 
+    Route::get('/messages/inbox', [MessageController::class, 'inbox']);
     Route::get('/tasks/{task}/messages', [MessageController::class, 'index']);
     Route::post('/tasks/{task}/messages', [MessageController::class, 'store']);
 

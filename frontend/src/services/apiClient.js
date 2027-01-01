@@ -2,16 +2,26 @@ import { getApiBaseUrls } from '../config/api';
 
 let authToken = null;
 let blockedHandler = null;
+let lastWarmAt = 0;
+let warmPromise = null;
+const responseCache = new Map();
 
 export function setApiToken(token) {
+  if (token !== authToken) {
+    responseCache.clear();
+  }
   authToken = token || null;
+}
+
+export function clearApiCache() {
+  responseCache.clear();
 }
 
 export function setBlockedHandler(fn) {
   blockedHandler = fn || null;
 }
 
-async function fetchWithTimeout(url, options, timeoutMs = 6000) {
+async function fetchWithTimeout(url, options, timeoutMs = 45000) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -24,6 +34,7 @@ async function fetchWithTimeout(url, options, timeoutMs = 6000) {
 async function request(path, options = {}) {
   const baseUrls = getApiBaseUrls();
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const method = (options.method || 'GET').toUpperCase();
 
   const headers = {
     Accept: 'application/json',
@@ -50,10 +61,14 @@ async function request(path, options = {}) {
   }
 
   if (!response) {
+    const isLocal =
+      baseUrls[0].includes('127.0.0.1') || baseUrls[0].includes('10.0.2.2');
     const msg =
       lastError?.name === 'AbortError' ||
       String(lastError?.message || '').toLowerCase().includes('canceled')
-        ? `Cannot reach Laravel server (${baseUrls[0]}). Make sure "php artisan serve --host=0.0.0.0 --port=8000" is running.`
+        ? isLocal
+          ? `Cannot reach Laravel server (${baseUrls[0]}). Make sure "php artisan serve --host=0.0.0.0 --port=8000" is running.`
+          : `Cannot reach HelpCircle server (${baseUrls[0]}). Please check your internet connection or wait a few seconds and try again.`
         : lastError?.message || 'Network request failed';
     throw new Error(msg);
   }
@@ -89,11 +104,47 @@ async function request(path, options = {}) {
     throw err;
   }
 
+  if (method === 'GET') {
+    responseCache.set(cleanPath, { data, ts: Date.now() });
+  } else {
+    responseCache.clear();
+  }
+
   return data;
+}
+
+function buildTasksPath(params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, val]) => {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      query.set(key, String(val));
+    }
+  });
+  const qs = query.toString();
+  return `/tasks${qs ? `?${qs}` : ''}`;
+}
+
+function getCachedPath(path, maxAgeMs = 120000) {
+  const entry = responseCache.get(path);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > maxAgeMs) return null;
+  return entry.data;
 }
 
 export const api = {
   health: () => request('/health'),
+  warmUp: () => {
+    const now = Date.now();
+    if (warmPromise) return warmPromise;
+    if (now - lastWarmAt < 60000) return Promise.resolve();
+    lastWarmAt = now;
+    warmPromise = request('/health')
+      .catch(() => null)
+      .finally(() => {
+        warmPromise = null;
+      });
+    return warmPromise;
+  },
   categories: () => request('/categories'),
   register: (payload) =>
     request('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
@@ -116,16 +167,9 @@ export const api = {
     request('/auth/me', { method: 'PUT', body: JSON.stringify(payload) }),
   showUser: (userId) => request(`/users/${userId}`),
 
-  fetchTasks: (params = {}) => {
-    const query = new URLSearchParams();
-    Object.entries(params).forEach(([key, val]) => {
-      if (val !== undefined && val !== null && String(val).trim() !== '') {
-        query.set(key, String(val));
-      }
-    });
-    const qs = query.toString();
-    return request(`/tasks${qs ? `?${qs}` : ''}`);
-  },
+  getCachedTasks: (params = {}) => getCachedPath(buildTasksPath(params)),
+  fetchTasks: (params = {}) => request(buildTasksPath(params)),
+  getCachedTask: (taskId) => getCachedPath(`/tasks/${taskId}`),
   fetchTask: (taskId) => request(`/tasks/${taskId}`),
   createTask: (payload) =>
     request('/tasks', { method: 'POST', body: JSON.stringify(payload) }),
@@ -139,6 +183,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getCachedMyOffers: () => getCachedPath('/my-offers'),
   myOffers: () => request('/my-offers'),
   sendOffer: (taskId, payload) =>
     request(`/tasks/${taskId}/offers`, {
@@ -152,6 +197,25 @@ export const api = {
   withdrawOffer: (offerId) =>
     request(`/offers/${offerId}/withdraw`, { method: 'POST' }),
 
+  getCachedInbox: () => getCachedPath('/messages/inbox'),
+  inbox: async () => {
+    try {
+      return await request('/messages/inbox');
+    } catch (e) {
+      if (e.status === 404) {
+        const res = await request('/tasks?mine=all');
+        const conversations = (res.tasks || [])
+          .filter((t) => t.permissions?.can_chat)
+          .map((task) => ({
+            task,
+            unread_count: 0,
+            latest_message: null,
+          }));
+        return { conversations, total_unread: 0 };
+      }
+      throw e;
+    }
+  },
   fetchMessages: (taskId, afterId = null) =>
     request(`/tasks/${taskId}/messages${afterId ? `?after_id=${afterId}` : ''}`),
   sendMessage: (taskId, body) =>

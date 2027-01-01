@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -9,23 +10,92 @@ import {
   Text,
   View,
 } from 'react-native';
-import { ClayBadge, ClayCard } from '../components/ClayUI';
+import { ClayBadge, ClayCard, ClayPill } from '../components/ClayUI';
 import { CURRENCY_SYMBOL } from '../config/api';
 import { getCategoryImage } from '../config/categories';
 import { api } from '../services/apiClient';
 import { CLAY } from '../theme/clay';
 
-export default function ActivityScreen({ mode = 'customer', onOpenTask }) {
-  const [postedTasks, setPostedTasks] = useState([]);
-  const [myOffers, setMyOffers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+const CUSTOMER_FILTERS = [
+  { id: 'all', label: 'All', match: () => true },
+  { id: 'open', label: 'Open', match: (t) => t.status === 'open' },
+  { id: 'assigned', label: 'In Progress', match: (t) => t.status === 'assigned' },
+  { id: 'completed', label: 'Completed', match: (t) => t.status === 'completed' },
+  {
+    id: 'closed',
+    label: 'Closed',
+    match: (t) => t.status === 'closed' || t.status === 'cancelled',
+  },
+];
 
+const HELPER_FILTERS = [
+  { id: 'all', label: 'All', match: () => true },
+  { id: 'pending', label: 'Pending', match: (o) => o.status === 'pending' },
+  { id: 'accepted', label: 'Accepted', match: (o) => o.status === 'accepted' },
+  {
+    id: 'completed',
+    label: 'Completed',
+    match: (o) =>
+      o.task?.status === 'completed' || o.task?.status === 'closed',
+  },
+  {
+    id: 'declined',
+    label: 'Declined',
+    match: (o) => o.status === 'declined' || o.status === 'withdrawn',
+  },
+];
+
+export default function ActivityScreen({
+  mode = 'customer',
+  onOpenTask,
+  onOpenChat,
+}) {
   const isCustomer = mode === 'customer';
+  const [postedTasks, setPostedTasks] = useState(
+    () => api.getCachedTasks({ mine: 'customer' })?.tasks || []
+  );
+  const [myOffers, setMyOffers] = useState(
+    () => api.getCachedMyOffers()?.offers || []
+  );
+  const [loading, setLoading] = useState(() => {
+    if (isCustomer) return !api.getCachedTasks({ mine: 'customer' })?.tasks;
+    return !api.getCachedMyOffers()?.offers;
+  });
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  useEffect(() => {
+    setStatusFilter('all');
+  }, [isCustomer]);
+
+  const filters = isCustomer ? CUSTOMER_FILTERS : HELPER_FILTERS;
+  const activeFilterObj =
+    filters.find((f) => f.id === statusFilter) || filters[0];
+
+  const filteredPostedTasks = useMemo(
+    () => postedTasks.filter(activeFilterObj.match),
+    [postedTasks, activeFilterObj]
+  );
+
+  const filteredMyOffers = useMemo(
+    () => myOffers.filter(activeFilterObj.match),
+    [myOffers, activeFilterObj]
+  );
 
   const loadData = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
+      const cached = isCustomer
+        ? api.getCachedTasks({ mine: 'customer' })?.tasks
+        : api.getCachedMyOffers()?.offers;
+      if (cached) {
+        if (isCustomer) setPostedTasks(cached);
+        else setMyOffers(cached);
+        setLoading(false);
+      } else if (!silent) {
+        setLoading(true);
+      }
+      setError('');
       try {
         if (isCustomer) {
           const tasksRes = await api.fetchTasks({ mine: 'customer' });
@@ -34,8 +104,8 @@ export default function ActivityScreen({ mode = 'customer', onOpenTask }) {
           const offersRes = await api.myOffers();
           setMyOffers(offersRes.offers || []);
         }
-      } catch {
-        // handled via empty/refresh state
+      } catch (e) {
+        setError(e.message || 'Could not refresh activity.');
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -50,6 +120,30 @@ export default function ActivityScreen({ mode = 'customer', onOpenTask }) {
 
   return (
     <View style={styles.screen}>
+      {!loading ? (
+        <View style={styles.filterWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterRow}
+          >
+            {filters.map((f) => {
+              const sourceList = isCustomer ? postedTasks : myOffers;
+              const count = sourceList.filter(f.match).length;
+              return (
+                <View key={f.id} style={{ marginRight: 8 }}>
+                  <ClayPill
+                    label={`${f.label} (${count})`}
+                    selected={statusFilter === f.id}
+                    onPress={() => setStatusFilter(f.id)}
+                  />
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={CLAY.primary} />
@@ -68,16 +162,32 @@ export default function ActivityScreen({ mode = 'customer', onOpenTask }) {
           }
           showsVerticalScrollIndicator={false}
         >
+          {error ? (
+            <Pressable onPress={() => loadData(false)} style={{ marginBottom: 12 }}>
+              <ClayCard tint="#FEE2E2">
+                <Text style={{ color: CLAY.danger, fontWeight: '700', fontSize: 13 }}>
+                  {error} Tap to retry.
+                </Text>
+              </ClayCard>
+            </Pressable>
+          ) : null}
+
           {isCustomer ? (
-            postedTasks.length === 0 ? (
+            filteredPostedTasks.length === 0 ? (
               <ClayCard style={styles.emptyCard}>
-                <Text style={styles.emptyTitle}>No posted tasks yet</Text>
+                <Text style={styles.emptyTitle}>
+                  {postedTasks.length === 0
+                    ? 'No posted tasks yet'
+                    : `No ${activeFilterObj.label.toLowerCase()} tasks`}
+                </Text>
                 <Text style={styles.emptyText}>
-                  Tap Post Task to ask nearby neighbours for help.
+                  {postedTasks.length === 0
+                    ? 'Tap Post Task to ask nearby neighbours for help.'
+                    : 'Tap All above to view your other tasks.'}
                 </Text>
               </ClayCard>
             ) : (
-              postedTasks.map((task) => (
+              filteredPostedTasks.map((task) => (
                 <Pressable
                   key={task.id}
                   onPress={() => onOpenTask(task.id)}
@@ -99,23 +209,48 @@ export default function ActivityScreen({ mode = 'customer', onOpenTask }) {
                       </Text>
                     </View>
                     <Text style={styles.title}>{task.title}</Text>
-                    <Text style={styles.meta}>
-                      {task.offers_count} helper request
-                      {task.offers_count === 1 ? '' : 's'} • {task.location_name}
-                    </Text>
+                    <View style={styles.cardBottomRow}>
+                      <Text style={[styles.meta, { flex: 1 }]} numberOfLines={1}>
+                        {task.offers_count} helper request
+                        {task.offers_count === 1 ? '' : 's'} •{' '}
+                        {task.location_name}
+                      </Text>
+                      {task.permissions?.can_chat && onOpenChat ? (
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation?.();
+                            onOpenChat(task);
+                          }}
+                          style={styles.chatPill}
+                        >
+                          <Ionicons
+                            name="chatbubble-ellipses"
+                            size={13}
+                            color="#FFFFFF"
+                          />
+                          <Text style={styles.chatPillText}>Chat</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </ClayCard>
                 </Pressable>
               ))
             )
-          ) : myOffers.length === 0 ? (
+          ) : filteredMyOffers.length === 0 ? (
             <ClayCard style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No help requests sent yet</Text>
+              <Text style={styles.emptyTitle}>
+                {myOffers.length === 0
+                  ? 'No help requests sent yet'
+                  : `No ${activeFilterObj.label.toLowerCase()} requests`}
+              </Text>
               <Text style={styles.emptyText}>
-                Open Find Tasks to browse nearby jobs and ask to help.
+                {myOffers.length === 0
+                  ? 'Open Find Tasks to browse nearby jobs and ask to help.'
+                  : 'Tap All above to view your other requests.'}
               </Text>
             </ClayCard>
           ) : (
-            myOffers.map((offer) => (
+            filteredMyOffers.map((offer) => (
               <Pressable
                 key={offer.id}
                 onPress={() => offer.task && onOpenTask(offer.task.id)}
@@ -145,9 +280,27 @@ export default function ActivityScreen({ mode = 'customer', onOpenTask }) {
                     {offer.message}
                   </Text>
                   {offer.task ? (
-                    <Text style={styles.meta}>
-                      Task: {offer.task.status} • {offer.task.location_name}
-                    </Text>
+                    <View style={styles.cardBottomRow}>
+                      <Text style={[styles.meta, { flex: 1 }]} numberOfLines={1}>
+                        Task: {offer.task.status} • {offer.task.location_name}
+                      </Text>
+                      {offer.task.permissions?.can_chat && onOpenChat ? (
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation?.();
+                            onOpenChat(offer.task);
+                          }}
+                          style={styles.chatPill}
+                        >
+                          <Ionicons
+                            name="chatbubble-ellipses"
+                            size={13}
+                            color="#FFFFFF"
+                          />
+                          <Text style={styles.chatPillText}>Chat</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   ) : null}
                 </ClayCard>
               </Pressable>
@@ -164,6 +317,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: CLAY.bg,
   },
+  filterWrap: {
+    paddingTop: 10,
+    paddingBottom: 2,
+  },
+  filterRow: {
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+  },
   center: {
     flex: 1,
     alignItems: 'center',
@@ -171,6 +332,7 @@ const styles = StyleSheet.create({
   },
   list: {
     padding: 16,
+    paddingTop: 10,
     paddingBottom: 32,
   },
   rowBetween: {
@@ -209,6 +371,27 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: CLAY.textMuted,
     fontWeight: '600',
+  },
+  cardBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+  },
+  chatPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: CLAY.primary,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginLeft: 8,
+  },
+  chatPillText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+    marginLeft: 4,
   },
   emptyCard: {
     alignItems: 'center',

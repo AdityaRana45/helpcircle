@@ -60,10 +60,11 @@ class TaskController extends Controller
         }
 
         if ($search = trim((string) $request->query('search', ''))) {
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                    ->orWhere('description', 'like', "%{$search}%")
-                    ->orWhere('location_name', 'like', "%{$search}%");
+            $like = HelpCircleFormatter::likeOperator();
+            $query->where(function ($q) use ($search, $like) {
+                $q->where('title', $like, "%{$search}%")
+                    ->orWhere('description', $like, "%{$search}%")
+                    ->orWhere('location_name', $like, "%{$search}%");
             });
         }
 

@@ -145,9 +145,22 @@ class HelpCircleFlowTest extends TestCase
             'body' => 'Got it, on my way!',
         ])->assertCreated();
 
+        $this->asUserToken($customerToken)->getJson('/api/messages/inbox')
+            ->assertOk()
+            ->assertJsonPath('total_unread', 1)
+            ->assertJsonPath('conversations.0.latest_message.body', 'Got it, on my way!');
+
         $this->asUserToken($helper1Token)->getJson("/api/tasks/{$taskId}/messages")
             ->assertOk()
             ->assertJsonCount(2, 'messages');
+
+        $this->asUserToken($customerToken)->getJson("/api/tasks/{$taskId}/messages")
+            ->assertOk()
+            ->assertJsonCount(2, 'messages');
+
+        $this->asUserToken($customerToken)->getJson('/api/messages/inbox')
+            ->assertOk()
+            ->assertJsonPath('total_unread', 0);
 
         $this->asUserToken($helper1Token)->postJson("/api/tasks/{$taskId}/complete")
             ->assertStatus(403);
